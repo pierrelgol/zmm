@@ -48,15 +48,20 @@ pub const Sample = struct {
     decoded_sha256: *const [64]u8,
     /// The same decode on x86_64, where FFmpeg's SIMD rounds float audio and the JPEG IDCT
     /// differently: the registry ffmpeg 9.0.1 CLI built by Bazel on Linux, same commands.
-    /// Null when only `opus_head_f32le`'s tolerance holds there.
+    /// Null when only `opus_head_f32le`'s tolerance holds there, as it also does in
+    /// Debug builds, whose unoptimized float code rounds opus by a float step.
     maybe_x86_64_decoded_sha256: ?*const [64]u8,
 
     pub fn maybeExpectedSha256(sample: Sample) ?*const [64]u8 {
-        if (builtin.cpu.arch == .x86_64) {
+        if (builtin.cpu.arch == .x86_64 or isToleranceOnlyInDebug(sample)) {
             return sample.maybe_x86_64_decoded_sha256;
         }
 
         return sample.decoded_sha256;
+    }
+
+    fn isToleranceOnlyInDebug(sample: Sample) bool {
+        return builtin.mode == .debug and sample.maybe_x86_64_decoded_sha256 == null;
     }
 };
 
