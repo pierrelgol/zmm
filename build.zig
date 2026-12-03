@@ -10,34 +10,93 @@ pub fn build(b: *std.Build) void {
     });
     const av_mod = ffmpeg_dep.module("av");
 
-    // The packages import each other (the transcoder in media uses video, every
-    // package's tests use the conformance samples), so they are created first and
-    // connected after.
-    const media_mod = b.addModule("media", .{ .root_source_file = b.path("src/media/root.zig"), .target = target, .optimize = optimize });
-    const converter_mod = b.addModule("converter", .{ .root_source_file = b.path("src/converter/root.zig"), .target = target, .optimize = optimize });
-    const image_mod = b.addModule("image", .{ .root_source_file = b.path("src/image/root.zig"), .target = target, .optimize = optimize });
-    const video_mod = b.addModule("video", .{ .root_source_file = b.path("src/video/root.zig"), .target = target, .optimize = optimize });
-    const audio_mod = b.addModule("audio", .{ .root_source_file = b.path("src/audio/root.zig"), .target = target, .optimize = optimize });
-    const conformance_mod = b.addModule("conformance", .{ .root_source_file = b.path("src/conformance/root.zig"), .target = target, .optimize = optimize });
-    const lib_mod = b.addModule("zmm", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
+    // Each package only imports those below it: media, then converter, image, video;
+    // audio sits beside image. conformance holds the samples and imports nothing.
+    const conformance_mod = b.addModule("conformance", .{
+        .root_source_file = b.path("src/conformance/root.zig"),
+    });
 
-    const packages = [_]Package{
-        .{ .name = "av", .module = av_mod },
-        .{ .name = "media", .module = media_mod },
-        .{ .name = "converter", .module = converter_mod },
-        .{ .name = "image", .module = image_mod },
-        .{ .name = "video", .module = video_mod },
-        .{ .name = "audio", .module = audio_mod },
-        .{ .name = "conformance", .module = conformance_mod },
-    };
-    const importers = [_]*std.Build.Module{ media_mod, converter_mod, image_mod, video_mod, audio_mod, conformance_mod, lib_mod };
-    for (importers) |importer| {
-        for (packages) |package| {
-            if (package.module != importer) {
-                importer.addImport(package.name, package.module);
-            }
-        }
-    }
+    const media_mod = b.addModule("media", .{
+        .root_source_file = b.path("src/media/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "conformance", .module = conformance_mod },
+        },
+    });
+
+    const converter_mod = b.addModule("converter", .{
+        .root_source_file = b.path("src/converter/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "media", .module = media_mod },
+        },
+    });
+
+    const image_mod = b.addModule("image", .{
+        .root_source_file = b.path("src/image/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "media", .module = media_mod },
+            .{ .name = "converter", .module = converter_mod },
+            .{ .name = "conformance", .module = conformance_mod },
+        },
+    });
+
+    const video_mod = b.addModule("video", .{
+        .root_source_file = b.path("src/video/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "media", .module = media_mod },
+            .{ .name = "converter", .module = converter_mod },
+            .{ .name = "image", .module = image_mod },
+            .{ .name = "conformance", .module = conformance_mod },
+        },
+    });
+
+    const audio_mod = b.addModule("audio", .{
+        .root_source_file = b.path("src/audio/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "media", .module = media_mod },
+            .{ .name = "conformance", .module = conformance_mod },
+        },
+    });
+
+    const lib_mod = b.addModule("zmm", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "media", .module = media_mod },
+            .{ .name = "converter", .module = converter_mod },
+            .{ .name = "image", .module = image_mod },
+            .{ .name = "video", .module = video_mod },
+            .{ .name = "audio", .module = audio_mod },
+        },
+    });
+
+    const conformance_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/conformance/conformance.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "conformance", .module = conformance_mod },
+            .{ .name = "image", .module = image_mod },
+            .{ .name = "video", .module = video_mod },
+            .{ .name = "audio", .module = audio_mod },
+        },
+    });
 
     const exe_mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -82,7 +141,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     const check_step = b.step("check", "Run checks");
 
-    const tested_modules = [_]*std.Build.Module{ media_mod, converter_mod, image_mod, video_mod, audio_mod, conformance_mod, lib_mod, exe_mod };
+    const tested_modules = [_]*std.Build.Module{ media_mod, converter_mod, image_mod, video_mod, audio_mod, conformance_test_mod, lib_mod, exe_mod };
     for (tested_modules) |tested_module| {
         const module_tests = b.addTest(.{
             .root_module = tested_module,
@@ -105,8 +164,3 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&lib_check.step);
     check_step.dependOn(&exe_check.step);
 }
-
-const Package = struct {
-    name: []const u8,
-    module: *std.Build.Module,
-};

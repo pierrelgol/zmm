@@ -5,7 +5,6 @@ pub const Muxer = @import("Muxer.zig");
 pub const Option = @import("Option.zig");
 pub const Stream = @import("Stream.zig");
 pub const Threading = @import("Threading.zig");
-pub const Transcoder = @import("Transcoder.zig");
 pub const codec = @import("codec.zig");
 pub const stage = @import("stage.zig");
 pub const testing = @import("testing.zig");

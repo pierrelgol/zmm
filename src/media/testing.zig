@@ -1,4 +1,4 @@
-//! Helpers for the tests of every package: decoding containers to raw bytes, remuxing and transcoding.
+//! Helpers for the tests of every package: decoding containers to raw bytes, and remuxing.
 
 const std = @import("std");
 const Io = std.Io;
@@ -9,7 +9,6 @@ const conformance = @import("conformance");
 const Demuxer = @import("Demuxer.zig");
 const Muxer = @import("Muxer.zig");
 const Option = @import("Option.zig");
-const Transcoder = @import("Transcoder.zig");
 const Threading = @import("Threading.zig");
 const stage = @import("stage.zig");
 
@@ -214,33 +213,6 @@ pub fn remux(container: []const u8, format_name: [*:0]const u8, format_options: 
     try mux_result;
 
     return remuxed.toOwnedSlice();
-}
-
-/// 64x48 YUV420P frames at 10 fps, as the testsrc2 references are stored.
-pub const testsrc2_raw_input: Demuxer.Options = .{
-    .maybe_format_name = "rawvideo",
-    .format_options = &.{
-        .{ .key = "video_size", .value = "64x48" },
-        .{ .key = "pixel_format", .value = "yuv420p" },
-        .{ .key = "framerate", .value = "10" },
-    },
-};
-
-pub fn transcode(container: []const u8, demuxer_options: Demuxer.Options, options: Transcoder.Options) ![]u8 {
-    var input: Io.Reader = .fixed(container);
-    var demuxer: Demuxer = try .init(&input, demuxer_options);
-    defer demuxer.deinit();
-
-    var output: Io.Writer.Allocating = .init(testing.allocator);
-    defer output.deinit();
-
-    var transcoder: Transcoder = try .init(&demuxer, &output.writer, options);
-    defer transcoder.deinit();
-
-    _ = try transcoder.run(testing.io);
-
-    try testing.expectEqual(0, stage.live_items.load(.monotonic));
-    return output.toOwnedSlice();
 }
 
 pub fn nextOfType(timings: []const PacketTiming, index: *usize, media_type: av.MediaType) ?PacketTiming {

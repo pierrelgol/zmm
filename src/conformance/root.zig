@@ -45,6 +45,3 @@ pub const samples = [_]Sample{
     .{ .name = "sample.wav", .bytes = @embedFile("samples/sample.wav"), .media_type = .audio, .maybe_frame_limit = null, .decoded_sha256 = "1b110d3ec2b5c4afe311e08bad933eb79a2de0e41c2d4faf76319c6777394b71" },
 };
 
-test {
-    _ = @import("conformance.zig");
-}

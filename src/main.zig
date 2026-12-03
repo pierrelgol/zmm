@@ -46,7 +46,7 @@ pub fn main(init: std.process.Init) !void {
         });
     }
 
-    var transcoder: zmm.media.Transcoder = try .init(&demuxer, &output.interface, .{
+    var transcoder: zmm.video.Transcoder = try .init(&demuxer, &output.interface, .{
         .codec_id = .H264,
         .bit_rate = 2_000_000,
         .codec_options = &.{},

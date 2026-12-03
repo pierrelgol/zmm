@@ -7,23 +7,26 @@ const av = @import("av");
 const testing = std.testing;
 const conformance = @import("conformance");
 const converter = @import("converter");
-const video = @import("video");
+const media = @import("media");
 
-const Demuxer = @import("Demuxer.zig");
-const Muxer = @import("Muxer.zig");
-const Option = @import("Option.zig");
-const Threading = @import("Threading.zig");
-const media_testing = @import("testing.zig");
-const stage = @import("stage.zig");
+const Decoder = @import("Decoder.zig");
+const Encoder = @import("Encoder.zig");
+const video_testing = @import("testing.zig");
+
+const Demuxer = media.Demuxer;
+const Muxer = media.Muxer;
+const Option = media.Option;
+const Threading = media.Threading;
+const stage = media.stage;
 
 const Transcoder = @This();
 
 demuxer: *Demuxer,
 video_index: usize,
 maybe_audio_index: ?usize,
-decoder: video.Decoder,
+decoder: Decoder,
 pixel_converter: converter.Pixel,
-encoder: video.Encoder,
+encoder: Encoder,
 muxer: Muxer,
 
 pub const Options = struct {
@@ -57,7 +60,7 @@ pub fn init(demuxer: *Demuxer, output: *Io.Writer, options: Options) InitError!T
     const maybe_audio_index = try audioIndex(demuxer, options.copy_audio);
     const input_identity = demuxer.stream(video_index);
 
-    var decoder: video.Decoder = try .init(.{ .stream = input_identity, .threading = options.threading });
+    var decoder: Decoder = try .init(.{ .stream = input_identity, .threading = options.threading });
     errdefer decoder.deinit();
 
     var muxer: Muxer = try .init(output, options.format_name);
@@ -68,7 +71,7 @@ pub fn init(demuxer: *Demuxer, output: *Io.Writer, options: Options) InitError!T
     output_identity.bit_rate = options.bit_rate;
     output_identity.maybe_parameters = null;
 
-    var encoder: video.Encoder = try .init(.{
+    var encoder: Encoder = try .init(.{
         .stream = output_identity,
         .threading = options.threading,
         .codec_options = options.codec_options,
@@ -137,11 +140,11 @@ pub fn run(self: *Transcoder, io: Io) Error!usize {
     const demuxer_output_count = @min(self.demuxer.streamCount(), Muxer.max_streams);
     var demuxing = try io.concurrent(Demuxer.run, .{ self.demuxer, io, demuxer_outputs[0..demuxer_output_count] });
     errdefer demuxing.cancel(io) catch {};
-    var decoding = try io.concurrent(video.Decoder.run, .{ &self.decoder, io, &video_packets, &decoded_frames });
+    var decoding = try io.concurrent(Decoder.run, .{ &self.decoder, io, &video_packets, &decoded_frames });
     errdefer decoding.cancel(io) catch {};
     var converting = try io.concurrent(converter.Pixel.run, .{ &self.pixel_converter, io, &decoded_frames, &converted_frames });
     errdefer converting.cancel(io) catch {};
-    var encoding = try io.concurrent(video.Encoder.run, .{ &self.encoder, io, &converted_frames, &encoded_packets });
+    var encoding = try io.concurrent(Encoder.run, .{ &self.encoder, io, &converted_frames, &encoded_packets });
 
     const mux_result = self.muxer.run(io, muxer_inputs[0..self.muxer.streamCount()]);
     const encode_result = encoding.await(io);
@@ -190,7 +193,7 @@ fn connectable(stream_index: usize) error{TooManyStreams}!usize {
 
 test "an output that fails stops the pipeline without leaking or hanging" {
     var input: Io.Reader = .fixed(conformance.testsrc2_h264_yuv);
-    var demuxer: Demuxer = try .init(&input, media_testing.testsrc2_raw_input);
+    var demuxer: Demuxer = try .init(&input, video_testing.testsrc2_raw_input);
     defer demuxer.deinit();
 
     var too_small: [64]u8 = undefined;
@@ -229,7 +232,7 @@ test "frames in another pixel format are converted for the encoder" {
         }
     }
 
-    const encoded = try media_testing.transcode(&nv12, .{
+    const encoded = try video_testing.transcode(&nv12, .{
         .maybe_format_name = "rawvideo",
         .format_options = &.{
             .{ .key = "video_size", .value = "64x48" },
@@ -248,15 +251,15 @@ test "frames in another pixel format are converted for the encoder" {
     });
     defer testing.allocator.free(encoded);
 
-    const decoded = try video.testing.decoding.toBytes(encoded, .default);
+    const decoded = try video_testing.decoding.toBytes(encoded, .default);
     defer testing.allocator.free(decoded);
 
     try testing.expectEqual(conformance.testsrc2_h264_yuv.len, decoded.len);
-    try testing.expect(media_testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
+    try testing.expect(media.testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
 }
 
 test "encoded frames decode back close to the original" {
-    const encoded = try media_testing.transcode(conformance.testsrc2_h264_yuv, media_testing.testsrc2_raw_input, .{
+    const encoded = try video_testing.transcode(conformance.testsrc2_h264_yuv, video_testing.testsrc2_raw_input, .{
         .codec_id = .H264,
         .bit_rate = 500_000,
         .codec_options = &.{},
@@ -270,13 +273,13 @@ test "encoded frames decode back close to the original" {
 
     try testing.expectEqualSlices(u8, &.{ 0, 0, 0, 1 }, encoded[0..4]);
 
-    const decoded = try video.testing.decoding.toBytes(encoded, .default);
+    const decoded = try video_testing.decoding.toBytes(encoded, .default);
     defer testing.allocator.free(decoded);
 
     try testing.expectEqual(conformance.testsrc2_h264_yuv.len, decoded.len);
 
     // H.264 is lossy; at 500 kbit/s this clip should stay within a few levels per byte on average.
-    try testing.expect(media_testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
+    try testing.expect(media.testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
 }
 
 test "transcoded containers decode back close to the original" {
@@ -287,7 +290,7 @@ test "transcoded containers decode back close to the original" {
     };
 
     for (containers) |container| {
-        const encoded = try media_testing.transcode(conformance.testsrc2_h264_yuv, media_testing.testsrc2_raw_input, .{
+        const encoded = try video_testing.transcode(conformance.testsrc2_h264_yuv, video_testing.testsrc2_raw_input, .{
             .codec_id = .H264,
             .bit_rate = 500_000,
             .codec_options = &.{},
@@ -299,10 +302,10 @@ test "transcoded containers decode back close to the original" {
         });
         defer testing.allocator.free(encoded);
 
-        const decoded = try video.testing.decoding.toBytes(encoded, .default);
+        const decoded = try video_testing.decoding.toBytes(encoded, .default);
         defer testing.allocator.free(decoded);
 
         try testing.expectEqual(conformance.testsrc2_h264_yuv.len, decoded.len);
-        try testing.expect(media_testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
+        try testing.expect(media.testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
     }
 }

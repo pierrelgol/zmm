@@ -9,8 +9,10 @@ const conformance = @import("conformance");
 
 const Decoder = @import("Decoder.zig");
 const Encoder = @import("Encoder.zig");
+const Transcoder = @import("Transcoder.zig");
 const raw = @import("raw.zig");
 
+const Demuxer = media.Demuxer;
 const stage = media.stage;
 
 /// Decodes the best video stream of containers to packed frames.
@@ -116,3 +118,30 @@ fn collectPackets(io: Io, packets: *stage.PacketQueue, packets_out: []EncodedPac
 }
 
 pub const time_base: av.Rational = .{ .num = 1, .den = 1000 };
+
+/// 64x48 YUV420P frames at 10 fps, as the testsrc2 references are stored.
+pub const testsrc2_raw_input: Demuxer.Options = .{
+    .maybe_format_name = "rawvideo",
+    .format_options = &.{
+        .{ .key = "video_size", .value = "64x48" },
+        .{ .key = "pixel_format", .value = "yuv420p" },
+        .{ .key = "framerate", .value = "10" },
+    },
+};
+
+pub fn transcode(container: []const u8, demuxer_options: Demuxer.Options, options: Transcoder.Options) ![]u8 {
+    var input: Io.Reader = .fixed(container);
+    var demuxer: Demuxer = try .init(&input, demuxer_options);
+    defer demuxer.deinit();
+
+    var output: Io.Writer.Allocating = .init(testing.allocator);
+    defer output.deinit();
+
+    var transcoder: Transcoder = try .init(&demuxer, &output.writer, options);
+    defer transcoder.deinit();
+
+    _ = try transcoder.run(testing.io);
+
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
+    return output.toOwnedSlice();
+}

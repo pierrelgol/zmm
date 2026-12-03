@@ -3,7 +3,7 @@
 const std = @import("std");
 const Io = std.Io;
 const testing = std.testing;
-const conformance = @import("root.zig");
+const conformance = @import("conformance");
 
 const audio = @import("audio");
 const image = @import("image");
