@@ -20,8 +20,8 @@ pub fn Decoding(comptime Decoder: type, comptime media_type: av.MediaType, compt
         pub fn into(container: []const u8, threading: Threading, maybe_frame_limit: ?usize, output: *Io.Writer) !void {
             const io = testing.io;
 
-            var input: Io.Reader = .fixed(container);
-            var demuxer: Demuxer = try .init(&input, .autodetect);
+            var memory: Demuxer.Memory = .init(container);
+            var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
             defer demuxer.deinit();
 
             const stream_index = try demuxer.bestStream(media_type);
@@ -69,8 +69,8 @@ pub fn Decoding(comptime Decoder: type, comptime media_type: av.MediaType, compt
         pub fn firstWith(container: []const u8, init: *const fn (Decoder.Options) Decoder.InitError!Decoder) !*av.Frame {
             const io = testing.io;
 
-            var input: Io.Reader = .fixed(container);
-            var demuxer: Demuxer = try .init(&input, .autodetect);
+            var memory: Demuxer.Memory = .init(container);
+            var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
             defer demuxer.deinit();
 
             const stream_index = try demuxer.bestStream(media_type);

@@ -16,7 +16,6 @@ const stage = media.stage;
 /// Decodes image files to packed planes.
 pub const decoding = media.testing.Decoding(Decoder, .VIDEO, raw.writeFrame);
 
-
 pub fn stream(codec_id: av.Codec.ID, frame: *const av.Frame) media.Stream {
     return .{
         .media_type = .VIDEO,

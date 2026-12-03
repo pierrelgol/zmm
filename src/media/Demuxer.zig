@@ -30,9 +30,25 @@ pub const Options = struct {
 };
 
 /// Opens a container read from `input`, which must outlive the demuxer.
-/// Containers that need seeking, such as MP4 with its index at the end, need `initFile`.
+/// Containers that need seeking, such as MP4 with its index at the end, need
+/// `initMemory` or `initFile`.
 pub fn init(input: *Io.Reader, options: Options) av.Error!Demuxer {
     return open(input, readStream, null, options);
+}
+
+/// A container already in memory, such as an upload, read in place.
+pub const Memory = struct {
+    bytes: []const u8,
+    position: usize,
+
+    pub fn init(bytes: []const u8) Memory {
+        return .{ .bytes = bytes, .position = 0 };
+    }
+};
+
+/// Like `init`, but can seek within `memory`, which must outlive the demuxer.
+pub fn initMemory(memory: *Memory, options: Options) av.Error!Demuxer {
+    return open(memory, readMemory, seekMemory, options);
 }
 
 /// Like `init`, but can seek within the file.
@@ -172,6 +188,44 @@ fn readAvailable(input: *Io.Reader, buffer: []u8) c_int {
     return @intCast(count);
 }
 
+fn readMemory(userdata: ?*anyopaque, buffer: [*:0]u8, size: c_int) callconv(.c) c_int {
+    const memory: *Memory = @ptrCast(@alignCast(userdata));
+    std.debug.assert(memory.position <= memory.bytes.len);
+
+    const remaining = memory.bytes[memory.position..];
+    if (remaining.len == 0) {
+        return @backingInt(av.ERROR.EOF);
+    }
+
+    const count = @min(remaining.len, @as(usize, @intCast(size)));
+    @memcpy(buffer[0..count], remaining[0..count]);
+    memory.position += count;
+    return @intCast(count);
+}
+
+fn seekMemory(userdata: ?*anyopaque, offset: i64, whence: av.SEEK) callconv(.c) i64 {
+    const memory: *Memory = @ptrCast(@alignCast(userdata));
+    const size: i64 = @intCast(memory.bytes.len);
+    if (whence.SIZE) {
+        return size;
+    }
+
+    const base: i64 = switch (whence.mode) {
+        .SET => 0,
+        .CUR => @intCast(memory.position),
+        .END => size,
+    };
+    const position = std.math.add(i64, base, offset) catch {
+        return @backingInt(av.ERROR.EXTERNAL);
+    };
+    if (position < 0 or position > size) {
+        return @backingInt(av.ERROR.EXTERNAL);
+    }
+
+    memory.position = @intCast(position);
+    return position;
+}
+
 fn seekFile(userdata: ?*anyopaque, offset: i64, whence: av.SEEK) callconv(.c) i64 {
     const file_reader: *Io.File.Reader = @ptrCast(@alignCast(userdata));
 
@@ -261,6 +315,54 @@ test "sends every video packet with its timestamps and keyframe flags" {
     try testing.expect(keyframe_count > 1);
     try testing.expect(byte_count > 9_000_000);
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "an mp4 with its index at the end gives every packet from memory, not from a stream" {
+    var memory: Memory = .init(conformance.index_at_end_mp4);
+    var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
+    defer demuxer.deinit();
+
+    const video = demuxer.stream(try demuxer.bestStream(.VIDEO));
+    try testing.expectEqual(conformance.index_at_end_width, video.width);
+    try testing.expectEqual(conformance.index_at_end_height, video.height);
+    try testing.expectEqual(conformance.index_at_end_frame_count, try countVideoPackets(&demuxer));
+
+    var input: Io.Reader = .fixed(conformance.index_at_end_mp4);
+    var unseekable: Demuxer = try .init(&input, .autodetect);
+    defer unseekable.deinit();
+
+    try testing.expectError(error.InvalidData, countVideoPackets(&unseekable));
+}
+
+fn countVideoPackets(demuxer: *Demuxer) !usize {
+    const io = testing.io;
+
+    var buffer: [8]*av.Packet = undefined;
+    var video_packets: stage.PacketQueue = .init(&buffer);
+    var outputs: [1]?*stage.PacketQueue = .{&video_packets};
+    try testing.expectEqual(0, try demuxer.bestStream(.VIDEO));
+
+    var demuxing = try io.concurrent(run, .{ demuxer, io, &outputs });
+
+    var packet_count: usize = 0;
+    while (try stage.receive(*av.Packet, io, &video_packets)) |packet| {
+        stage.free(packet);
+        packet_count += 1;
+    }
+
+    try demuxing.await(io);
+    return packet_count;
+}
+
+test "memory seeks stay inside the bytes" {
+    var memory: Memory = .init("0123456789");
+
+    try testing.expectEqual(10, seekMemory(&memory, 0, .{ .mode = .SET, .SIZE = true, .FORCE = false }));
+    try testing.expectEqual(7, seekMemory(&memory, -3, .{ .mode = .END, .SIZE = false, .FORCE = false }));
+    try testing.expectEqual(9, seekMemory(&memory, 2, .{ .mode = .CUR, .SIZE = false, .FORCE = false }));
+    try testing.expect(seekMemory(&memory, 2, .{ .mode = .CUR, .SIZE = false, .FORCE = false }) < 0);
+    try testing.expect(seekMemory(&memory, -1, .{ .mode = .SET, .SIZE = false, .FORCE = false }) < 0);
+    try testing.expectEqual(9, memory.position);
 }
 
 test "rejects data that is not a container" {

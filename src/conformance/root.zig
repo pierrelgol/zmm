@@ -20,6 +20,14 @@ pub const testsrc2_width = 64;
 pub const testsrc2_height = 48;
 pub const testsrc2_frame_size = testsrc2_width * testsrc2_height * 3 / 2;
 
+/// 30 frames of 320x240 testsrc2 in an MP4 with its index after the media, as phones and
+/// cameras write it, and bigger than ffmpeg's read buffer so reaching the index needs a seek:
+/// Homebrew ffmpeg 9.0.2, `-c:v libx264 -pix_fmt yuv420p` without `+faststart`.
+pub const index_at_end_mp4 = @embedFile("samples/testsrc2_320x240_30f_index_at_end.mp4");
+pub const index_at_end_width = 320;
+pub const index_at_end_height = 240;
+pub const index_at_end_frame_count = 30;
+
 /// 10 frames of 320x240 testsrc2 at 10 fps as packed YUV420P, from Homebrew ffmpeg 9.0.2:
 /// `ffmpeg -f lavfi -i testsrc2=size=320x240:rate=10 -frames:v 10 -pix_fmt yuv420p -f rawvideo`.
 /// The encoding tests use it because hardware encoders such as NVENC refuse 64x48 frames.

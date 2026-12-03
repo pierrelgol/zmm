@@ -75,7 +75,6 @@ fn matches(self: *const Pixel, frame: *const av.Frame) bool {
         frame.format.pixel == self.target.pixel_format;
 }
 
-
 test "frames already in the target format pass through" {
     var pixel_converter: Pixel = try .init(.{ .width = 64, .height = 48, .pixel_format = .YUV420P });
     defer pixel_converter.deinit();
