@@ -66,7 +66,9 @@ pub fn run(self: *Pixel, io: Io, input: *stage.FrameQueue, output: *stage.FrameQ
 }
 
 /// Takes ownership of `frame` and returns it, or the converted frame that replaces it.
-pub fn convert(self: *Pixel, frame: *av.Frame) av.Error!*av.Frame {
+/// A frame still on a hardware device is copied to memory first.
+pub fn convert(self: *Pixel, device_or_memory_frame: *av.Frame) av.Error!*av.Frame {
+    const frame = try media.codec.toMemory(device_or_memory_frame);
     const orientation = self.orientationOf(frame);
     const stored_width, const stored_height = orientation.turnedSize(self.target.width, self.target.height);
 

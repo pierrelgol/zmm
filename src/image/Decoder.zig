@@ -57,7 +57,7 @@ pub fn decodeFirst(bytes: []const u8) DecodeFirstError!*av.Frame {
     while (true) {
         const maybe_packet = try demuxer.readPacketOf(stream_index);
         try media.codec.sendPacket(decoder.codec_context, maybe_packet);
-        if (try media.codec.receiveFrame(decoder.codec_context, stream.time_base)) |frame| {
+        if (try media.codec.receiveFrame(decoder.codec_context, stream.time_base, .memory)) |frame| {
             return frame;
         }
         if (maybe_packet == null) {
@@ -69,7 +69,7 @@ pub fn decodeFirst(bytes: []const u8) DecodeFirstError!*av.Frame {
 /// Decodes each image packet of `input` into a frame sent to `output`.
 /// Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
-    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, input, output);
+    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, .memory, input, output);
 }
 
 test "decodes a png to its size and pixel format" {

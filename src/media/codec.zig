@@ -23,6 +23,15 @@ pub const Error = av.Error || Io.Cancelable;
 
 pub const OpenDecoderError = av.Error || error{MediaTypeMismatch};
 
+/// Where a decoder hands over frames it decoded on a hardware device.
+pub const FrameLocation = enum {
+    /// Copied to memory, so later stages need not know where they were decoded.
+    memory,
+    /// Left on the device, for `converter.Pixel`, which copies only the frames it gets,
+    /// or for code that reads device memory itself.
+    device,
+};
+
 /// Opens a decoder for `stream`, which must be of `media_type`.
 /// With `maybe_hardware_device`, the decoder holds its own reference to it and decodes on
 /// the device when it supports the stream, otherwise on the CPU.
@@ -81,7 +90,7 @@ pub fn supportedFormat(comptime Format: type, supported: []const Format, wanted:
 
 /// The whole of a decoder stage: decodes the packets of `input` into frames sent to
 /// `output`, stamped in `time_base`. Returns early when the next stage stops.
-pub fn decode(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, input: *PacketQueue, output: *FrameQueue) Error!void {
+pub fn decode(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, frame_location: FrameLocation, input: *PacketQueue, output: *FrameQueue) Error!void {
     defer output.close(io);
     defer closeInput(io, input);
 
@@ -91,7 +100,7 @@ pub fn decode(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, 
         // A null packet tells the decoder to flush the frames it still holds.
         try sendPacket(codec_context, maybe_packet);
 
-        const next_stage_running = try sendDecodedFrames(io, codec_context, time_base, output);
+        const next_stage_running = try sendDecodedFrames(io, codec_context, time_base, frame_location, output);
         if (!next_stage_running or maybe_packet == null) {
             return;
         }
@@ -109,8 +118,8 @@ pub fn sendPacket(codec_context: *av.Codec.Context, maybe_packet: ?*av.Packet) a
     try codec_context.send_packet(maybe_packet);
 }
 
-fn sendDecodedFrames(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, output: *FrameQueue) Error!bool {
-    while (try receiveFrame(codec_context, time_base)) |frame| {
+fn sendDecodedFrames(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, frame_location: FrameLocation, output: *FrameQueue) Error!bool {
+    while (try receiveFrame(codec_context, time_base, frame_location)) |frame| {
         if (!try send(io, output, frame)) {
             return false;
         }
@@ -119,10 +128,10 @@ fn sendDecodedFrames(io: Io, codec_context: *av.Codec.Context, time_base: av.Rat
     return true;
 }
 
-/// The next frame the decoder has ready, in memory and stamped with its pts in
-/// `time_base`; null when it needs more packets or has none left after a flush.
+/// The next frame the decoder has ready, at `frame_location` and stamped with its pts
+/// in `time_base`; null when it needs more packets or has none left after a flush.
 /// The caller frees it with `stage.free`.
-pub fn receiveFrame(codec_context: *av.Codec.Context, time_base: av.Rational) av.Error!?*av.Frame {
+pub fn receiveFrame(codec_context: *av.Codec.Context, time_base: av.Rational, frame_location: FrameLocation) av.Error!?*av.Frame {
     const frame = try allocFrame();
 
     codec_context.receive_frame(frame) catch |err| {
@@ -137,15 +146,22 @@ pub fn receiveFrame(codec_context: *av.Codec.Context, time_base: av.Rational) av
         }
     };
 
-    const memory_frame = try toMemory(frame);
-    memory_frame.pts = memory_frame.best_effort_timestamp;
-    memory_frame.time_base = time_base;
-    return memory_frame;
+    const located_frame = try locate(frame, frame_location);
+    located_frame.pts = located_frame.best_effort_timestamp;
+    located_frame.time_base = time_base;
+    return located_frame;
 }
 
-/// Copies a frame decoded on a hardware device to memory, so later stages need not know
-/// where it was decoded; takes ownership of `frame`.
-fn toMemory(frame: *av.Frame) av.Error!*av.Frame {
+fn locate(frame: *av.Frame, frame_location: FrameLocation) av.Error!*av.Frame {
+    return switch (frame_location) {
+        .memory => toMemory(frame),
+        .device => frame,
+    };
+}
+
+/// Copies a frame decoded on a hardware device to memory, and returns any other frame
+/// as it is; takes ownership of `frame`.
+pub fn toMemory(frame: *av.Frame) av.Error!*av.Frame {
     if (frame.hw_frames_ctx == null) {
         return frame;
     }

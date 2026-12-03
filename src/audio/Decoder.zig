@@ -64,7 +64,7 @@ pub fn decodeInto(bytes: []const u8, target: converter.Sample.Format, output: *I
         const maybe_packet = try demuxer.readPacketOf(stream_index);
         try media.codec.sendPacket(decoder.codec_context, maybe_packet);
 
-        while (try media.codec.receiveFrame(decoder.codec_context, stream.time_base)) |frame| {
+        while (try media.codec.receiveFrame(decoder.codec_context, stream.time_base, .memory)) |frame| {
             const converted = try sample_converter.convert(frame) orelse continue;
             defer stage.free(converted);
 
@@ -84,7 +84,7 @@ pub fn decodeInto(bytes: []const u8, target: converter.Sample.Format, output: *I
 /// Decodes the packets of `input` into frames sent to `output`, with `pts` in the
 /// stream's time base. Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
-    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, input, output);
+    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, .memory, input, output);
 }
 
 test "decodes a wav to 16 kHz mono f32 as ffmpeg resamples it" {

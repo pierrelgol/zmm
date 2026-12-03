@@ -1,6 +1,7 @@
 const std = @import("std");
 
 pub const Demuxer = @import("Demuxer.zig");
+pub const HardwareDevice = @import("HardwareDevice.zig");
 pub const Muxer = @import("Muxer.zig");
 pub const Option = @import("Option.zig");
 pub const Orientation = @import("Orientation.zig");
