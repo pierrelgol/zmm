@@ -15,7 +15,8 @@ const Muxer = @This();
 
 format_context: *av.FormatContext,
 io_context: *av.IOContext,
-output: *Io.Writer,
+/// Flushed once the trailer is written; null when writing to `Memory`.
+maybe_output: ?*Io.Writer,
 header_written: bool,
 packet_counts: [max_streams]usize,
 
@@ -25,9 +26,46 @@ pub const Error = av.Error || Io.Cancelable || error{WriteFailed};
 
 /// Writes a container named `format_name`, such as "matroska", "mpegts" or "mp4",
 /// to `output`, which must outlive the muxer. The output is not seekable, so "mp4"
-/// needs `movflags=frag_keyframe+empty_moov`.
+/// needs `movflags=frag_keyframe+empty_moov`, and WAV leaves its sizes unknown;
+/// `initMemory` has neither limit.
 pub fn init(output: *Io.Writer, format_name: [*:0]const u8) av.Error!Muxer {
-    const io_context = try custom_io.alloc(.writable, output, null, writeOutput, null);
+    return open(output, writeOutput, null, format_name, output);
+}
+
+/// A container written into memory the muxer can seek in, so formats that go back to
+/// their header at the end, such as WAV sizes or an MP4 index, come out complete.
+pub const Memory = struct {
+    allocator: std.mem.Allocator,
+    bytes: std.ArrayList(u8),
+    position: usize,
+
+    pub fn init(allocator: std.mem.Allocator) Memory {
+        return .{ .allocator = allocator, .bytes = .empty, .position = 0 };
+    }
+
+    pub fn deinit(self: *Memory) void {
+        self.bytes.deinit(self.allocator);
+    }
+
+    /// The container so far, complete once `run` returns.
+    pub fn written(self: *const Memory) []const u8 {
+        return self.bytes.items;
+    }
+};
+
+/// Like `init`, but writes to `memory`, which must outlive the muxer.
+pub fn initMemory(memory: *Memory, format_name: [*:0]const u8) av.Error!Muxer {
+    return open(memory, writeMemory, seekMemory, format_name, null);
+}
+
+fn open(
+    userdata: *anyopaque,
+    write: custom_io.WriteCallback,
+    maybe_seek: ?custom_io.SeekCallback,
+    format_name: [*:0]const u8,
+    maybe_output: ?*Io.Writer,
+) av.Error!Muxer {
+    const io_context = try custom_io.alloc(.writable, userdata, null, write, maybe_seek);
     errdefer custom_io.free(io_context);
 
     const format_context = try av.FormatContext.alloc_output(format_name);
@@ -37,7 +75,7 @@ pub fn init(output: *Io.Writer, format_name: [*:0]const u8) av.Error!Muxer {
     return .{
         .format_context = format_context,
         .io_context = io_context,
-        .output = output,
+        .maybe_output = maybe_output,
         .header_written = false,
         .packet_counts = @splat(0),
     };
@@ -136,7 +174,9 @@ pub fn run(self: *Muxer, io: Io, inputs: []const *stage.PacketQueue) Error!void 
         return error.WriteFailed;
     }
 
-    try self.output.flush();
+    if (self.maybe_output) |output| {
+        try output.flush();
+    }
 }
 
 /// ffmpeg reports a failing `output` as a generic error; name it.
@@ -195,6 +235,57 @@ fn writeOutput(userdata: ?*anyopaque, buffer: [*:0]const u8, size: c_int) callco
         return @backingInt(av.ERROR.EXTERNAL);
     };
     return size;
+}
+
+fn writeMemory(userdata: ?*anyopaque, buffer: [*:0]const u8, size: c_int) callconv(.c) c_int {
+    const memory: *Memory = @ptrCast(@alignCast(userdata));
+    const data = buffer[0..@intCast(size)];
+
+    const end = memory.position + data.len;
+    if (end > memory.bytes.items.len) {
+        memory.bytes.resize(memory.allocator, end) catch {
+            return @backingInt(av.ERROR.EXTERNAL);
+        };
+    }
+    @memcpy(memory.bytes.items[memory.position..end], data);
+    memory.position = end;
+    return size;
+}
+
+fn seekMemory(userdata: ?*anyopaque, offset: i64, whence: av.SEEK) callconv(.c) i64 {
+    const memory: *Memory = @ptrCast(@alignCast(userdata));
+
+    const position = custom_io.seekPosition(memory.position, memory.bytes.items.len, offset, whence) orelse {
+        return @backingInt(av.ERROR.EXTERNAL);
+    };
+    if (!whence.SIZE) {
+        memory.position = position;
+    }
+    return @intCast(position);
+}
+
+test "an mp4 written to memory gets its index, and reads back whole" {
+    const remuxed = try media_testing.remux(conformance.index_at_end_mp4, "mp4", &.{});
+    defer testing.allocator.free(remuxed);
+
+    const timings = try media_testing.packetTimings(remuxed);
+    defer testing.allocator.free(timings);
+
+    try testing.expectEqual(conformance.index_at_end_frame_count, timings.len);
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "memory writes overwrite what a seek went back to" {
+    var memory: Memory = .init(testing.allocator);
+    defer memory.deinit();
+
+    try testing.expectEqual(4, writeMemory(&memory, "abcd", 4));
+    try testing.expectEqual(1, seekMemory(&memory, 1, .{ .mode = .SET, .SIZE = false, .FORCE = false }));
+    try testing.expectEqual(1, writeMemory(&memory, "X", 1));
+    try testing.expectEqual(4, seekMemory(&memory, 0, .{ .mode = .END, .SIZE = false, .FORCE = false }));
+    try testing.expectEqual(1, writeMemory(&memory, "e", 1));
+    try testing.expectEqualStrings("aXcde", memory.written());
+    try testing.expect(seekMemory(&memory, 1, .{ .mode = .END, .SIZE = false, .FORCE = false }) < 0);
 }
 
 test "remuxing keeps every packet's timestamps and keyframe flag, audio included" {

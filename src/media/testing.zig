@@ -143,8 +143,8 @@ pub const PacketTiming = struct {
 pub fn packetTimings(container: []const u8) ![]PacketTiming {
     const io = testing.io;
 
-    var input: Io.Reader = .fixed(container);
-    var demuxer: Demuxer = try .init(&input, .autodetect);
+    var input: Demuxer.Memory = .init(container);
+    var demuxer: Demuxer = try .initMemory(&input, .autodetect);
     defer demuxer.deinit();
 
     var buffer: [8]*av.Packet = undefined;
@@ -184,14 +184,14 @@ fn collectTimings(io: Io, demuxer: *const Demuxer, packets: *stage.PacketQueue, 
 pub fn remux(container: []const u8, format_name: [*:0]const u8, format_options: []const Option) ![]u8 {
     const io = testing.io;
 
-    var input: Io.Reader = .fixed(container);
-    var demuxer: Demuxer = try .init(&input, .autodetect);
+    var input: Demuxer.Memory = .init(container);
+    var demuxer: Demuxer = try .initMemory(&input, .autodetect);
     defer demuxer.deinit();
 
-    var remuxed: Io.Writer.Allocating = .init(testing.allocator);
+    var remuxed: Muxer.Memory = .init(testing.allocator);
     defer remuxed.deinit();
 
-    var muxer: Muxer = try .init(&remuxed.writer, format_name);
+    var muxer: Muxer = try .initMemory(&remuxed, format_name);
     defer muxer.deinit();
 
     for (0..demuxer.streamCount()) |stream_index| {
@@ -217,7 +217,7 @@ pub fn remux(container: []const u8, format_name: [*:0]const u8, format_options: 
     try demux_result;
     try mux_result;
 
-    return remuxed.toOwnedSlice();
+    return testing.allocator.dupe(u8, remuxed.written());
 }
 
 pub fn nextOfType(timings: []const PacketTiming, index: *usize, media_type: av.MediaType) ?PacketTiming {

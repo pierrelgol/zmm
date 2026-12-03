@@ -205,25 +205,14 @@ fn readMemory(userdata: ?*anyopaque, buffer: [*:0]u8, size: c_int) callconv(.c) 
 
 fn seekMemory(userdata: ?*anyopaque, offset: i64, whence: av.SEEK) callconv(.c) i64 {
     const memory: *Memory = @ptrCast(@alignCast(userdata));
-    const size: i64 = @intCast(memory.bytes.len);
-    if (whence.SIZE) {
-        return size;
-    }
 
-    const base: i64 = switch (whence.mode) {
-        .SET => 0,
-        .CUR => @intCast(memory.position),
-        .END => size,
-    };
-    const position = std.math.add(i64, base, offset) catch {
+    const position = custom_io.seekPosition(memory.position, memory.bytes.len, offset, whence) orelse {
         return @backingInt(av.ERROR.EXTERNAL);
     };
-    if (position < 0 or position > size) {
-        return @backingInt(av.ERROR.EXTERNAL);
+    if (!whence.SIZE) {
+        memory.position = position;
     }
-
-    memory.position = @intCast(position);
-    return position;
+    return @intCast(position);
 }
 
 fn seekFile(userdata: ?*anyopaque, offset: i64, whence: av.SEEK) callconv(.c) i64 {

@@ -1,5 +1,6 @@
 //! ffmpeg I/O contexts that read from and write to Zig readers and writers.
 
+const std = @import("std");
 const av = @import("av");
 
 pub const ReadCallback = *const fn (?*anyopaque, [*:0]u8, c_int) callconv(.c) c_int;
@@ -21,6 +22,26 @@ pub fn alloc(
         av.free(buffer.ptr);
         return err;
     };
+}
+
+/// The position a seek in a `size`-byte buffer lands on, or null outside it; with
+/// `whence.SIZE`, the size itself.
+pub fn seekPosition(position: usize, size: usize, offset: i64, whence: av.SEEK) ?usize {
+    if (whence.SIZE) {
+        return size;
+    }
+
+    const base: i64 = switch (whence.mode) {
+        .SET => 0,
+        .CUR => @intCast(position),
+        .END => @intCast(size),
+    };
+    const target = std.math.add(i64, base, offset) catch return null;
+    if (target < 0 or target > size) {
+        return null;
+    }
+
+    return @intCast(target);
 }
 
 pub fn free(io_context: *av.IOContext) void {
