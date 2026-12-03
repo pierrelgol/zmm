@@ -71,6 +71,10 @@ pub const opus_head_f32le = @embedFile("samples/sample4_opus_head.f32");
 pub const opus_tolerance: f32 = 2.0e-7;
 pub const sample_ppm = @embedFile("samples/sample.ppm");
 
+/// AV1 from SVT-AV1 4.3.0 (`-c:v libsvtav1 -preset 8 -g 5`, 10 frames of 320x240 testsrc2),
+/// decoded by `-c:v libdav1d`, which is integer-exact on every architecture.
+pub const sample_av1: Sample = .{ .name = "sample_av1.webm", .bytes = @embedFile("samples/sample_av1.webm"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff", .maybe_x86_64_decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff" };
+
 pub const samples = [_]Sample{
     .{ .name = "sample.hevc", .bytes = @embedFile("samples/sample.hevc"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "5d43e331d3bbb1c63962db1be2307724159683edc8be8645016dfbf1929a5f25", .maybe_x86_64_decoded_sha256 = "5d43e331d3bbb1c63962db1be2307724159683edc8be8645016dfbf1929a5f25" },
     .{ .name = "sample.vp9", .bytes = @embedFile("samples/sample.vp9"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "ad4200bade478fa09c1d8c33f542fa1cd2c8d2ee7cde4b8f0010484d9cdd0266", .maybe_x86_64_decoded_sha256 = "ad4200bade478fa09c1d8c33f542fa1cd2c8d2ee7cde4b8f0010484d9cdd0266" },

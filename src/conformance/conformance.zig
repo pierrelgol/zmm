@@ -38,6 +38,22 @@ test "every sample decodes to the samples ffmpeg produces" {
     try testing.expectEqual(0, failure_count);
 }
 
+test "av1 decodes through dav1d to the frames ffmpeg produces" {
+    // The zig build's ffmpeg has no dav1d, only an AV1 decoder that needs a hwaccel;
+    // //src/av:components_test checks Bazel's decodes AV1 with dav1d.
+    const decoder = try av.Codec.find_decoder(.AV1);
+    if (!std.mem.eql(u8, std.mem.span(decoder.name), "libdav1d")) {
+        return error.SkipZigTest;
+    }
+
+    var hash_buffer: [64 * 1024]u8 = undefined;
+    var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+    try decodeInto(conformance.sample_av1, &hashing.writer);
+
+    const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+    try testing.expectEqualStrings(conformance.sample_av1.decoded_sha256, &digest);
+}
+
 test "opus decodes within a float step of ffmpeg on every architecture" {
     var decoded: Io.Writer.Allocating = .init(testing.allocator);
     defer decoded.deinit();

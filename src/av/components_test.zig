@@ -24,6 +24,11 @@ test "no protocol is compiled in" {
     try testing.expectEqual(null, c.avio_find_protocol_name("http://example.com/sample.mp4"));
 }
 
+test "av1 decodes with dav1d" {
+    const decoder = try av.Codec.find_decoder(.AV1);
+    try testing.expectEqualStrings("libdav1d", std.mem.span(decoder.name));
+}
+
 test "the speech encoders that need outside libraries are built" {
     const opus = try av.Codec.find_encoder(.OPUS);
     try testing.expectEqualStrings("libopus", std.mem.span(opus.name));

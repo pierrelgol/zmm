@@ -34,6 +34,9 @@ FFMPEG_COMPONENTS = [
     "pcm_alaw_decoder",
     "pcm_s16be_decoder",
     "mpeg4_decoder",
+    # AV1 on the CPU through dav1d. Not av1_decoder: it only decodes through a hwaccel,
+    # and as the alphabetically first AV1 decoder it would shadow dav1d.
+    "libdav1d_decoder",
     "aac_encoder",
     "flac_encoder",
     "png_encoder",
