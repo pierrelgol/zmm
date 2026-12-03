@@ -174,6 +174,36 @@ test "a stream the device cannot decode falls back to the cpu, in memory" {
     try testing.expectEqualStrings(conformance.sample_av1_444_sha256, &digest);
 }
 
+test "av1 the hardware refuses when it starts falls back to dav1d's pictures" {
+    // The zig build's ffmpeg has no dav1d to fall back to.
+    const decoder = try av.Codec.find_decoder(.AV1);
+    if (!std.mem.eql(u8, std.mem.span(decoder.name), "libdav1d")) {
+        return error.SkipZigTest;
+    }
+    var device = media.HardwareDevice.initPlatform() orelse return error.SkipZigTest;
+    defer device.deinit();
+
+    var frames: std.ArrayList(*av.Frame) = .empty;
+    defer freeAll(&frames);
+    try decodeAll(conformance.sample_av1_64x48_mp4, &device, .memory, &frames);
+
+    // Whichever decodes it, the pictures are dav1d's once planar.
+    var pixel_converter: converter.Pixel = try .init(.{ .width = 64, .height = 48, .pixel_format = .YUV420P });
+    defer pixel_converter.deinit();
+
+    var hash_buffer: [64 * 1024]u8 = undefined;
+    var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+    while (frames.items.len > 0) {
+        const planar = try pixel_converter.convert(frames.orderedRemove(0));
+        defer stage.free(planar);
+        try raw.writeFrame(&hashing.writer, planar);
+    }
+    try hashing.writer.flush();
+
+    const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+    try testing.expectEqualStrings(conformance.sample_av1_64x48_sha256, &digest);
+}
+
 test "av1 decodes on a device that decodes it, to dav1d's pictures" {
     var device = media.HardwareDevice.initPlatform() orelse return error.SkipZigTest;
     defer device.deinit();

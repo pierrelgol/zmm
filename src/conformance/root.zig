@@ -124,6 +124,12 @@ pub const sample_wav_16k_mono_f32le = @embedFile("samples/sample_wav_16k_mono.f3
 pub const sample_av1_444_mp4 = @embedFile("samples/sample_av1_444.mp4");
 pub const sample_av1_444_sha256 = "d7b06f2f7d34eecc7d0ec8d99eaea185fbb6f0bfa46eb293c426def0e06b81fe";
 
+/// 4:2:0 AV1 at 64x48 from libaom 3 (`aomenc --cpu-used=8`, 5 frames of testsrc2),
+/// remuxed to MP4; dav1d's decode as above. VideoToolbox refuses a picture this small
+/// when the hwaccel starts, as hardware without AV1 does, so it takes the CPU fallback.
+pub const sample_av1_64x48_mp4 = @embedFile("samples/sample_av1_64x48.mp4");
+pub const sample_av1_64x48_sha256 = "5ad7f4a876e2a22494f323d330a88f977adf2e84371f61aed56e0693264f1e29";
+
 pub const av1_samples = [_]Sample{
     .{ .name = "sample_av1.webm", .bytes = @embedFile("samples/sample_av1.webm"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff", .maybe_x86_64_decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff" },
     .{ .name = "sample_av1.mp4", .bytes = @embedFile("samples/sample_av1.mp4"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff", .maybe_x86_64_decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff" },
