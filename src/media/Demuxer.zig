@@ -6,6 +6,7 @@ const conformance = @import("conformance");
 
 const Option = @import("Option.zig");
 const Stream = @import("Stream.zig");
+const codec = @import("codec.zig");
 const custom_io = @import("custom_io.zig");
 const stage = @import("stage.zig");
 
@@ -72,7 +73,7 @@ fn open(userdata: *anyopaque, read: custom_io.ReadCallback, maybe_seek: ?custom_
     errdefer format_context.close_input();
 
     try Option.rejectUnused(format_options);
-    try format_context.find_stream_info(null);
+    try findStreamInfo(format_context);
 
     return .{
         .format_context = format_context,
@@ -182,6 +183,24 @@ pub fn readPacket(self: *Demuxer) av.Error!?*av.Packet {
 
     packet.time_base = self.format_context.streams[@intCast(packet.stream_index)].time_base;
     return packet;
+}
+
+/// Probing decodes a frame of some streams, PNG's for one, so it gets the decoders' pixel cap.
+fn findStreamInfo(format_context: *av.FormatContext) av.Error!void {
+    const max_pixels = std.fmt.comptimePrint("{d}", .{codec.max_pixel_count});
+
+    const stream_options = try std.heap.c_allocator.alloc(av.Dictionary.Mutable, format_context.nb_streams);
+    defer std.heap.c_allocator.free(stream_options);
+    @memset(stream_options, .empty);
+    defer for (stream_options) |options| {
+        options.free();
+    };
+
+    for (stream_options) |*options| {
+        try options.set("max_pixels", max_pixels, .{});
+    }
+
+    try format_context.find_stream_info(stream_options.ptr);
 }
 
 fn outputFor(outputs: []const ?*stage.PacketQueue, stream_index: usize) ?*stage.PacketQueue {

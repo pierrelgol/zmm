@@ -83,6 +83,14 @@ test "decodes a png to its size and pixel format" {
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
 }
 
+test "a few bytes claiming a huge picture are refused" {
+    if (decodeFirst(conformance.claims_huge_png)) |frame| {
+        stage.free(frame);
+        return error.TestExpectedError;
+    } else |_| {}
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
 test "finding no picture is an error" {
     const wav_header_only = "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\xbb\x00\x00\x00\x77\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
     try testing.expectError(error.StreamNotFound, decodeFirst(wav_header_only));

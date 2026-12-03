@@ -25,6 +25,10 @@ pub const EncodeError = Error || error{FrameFormatMismatch};
 
 pub const OpenDecoderError = av.Error || error{MediaTypeMismatch};
 
+/// Pictures larger than this are refused before any of them is allocated, so an upload
+/// of a few bytes cannot claim gigabytes: 8192 x 8192, above a 48 MP phone photo.
+pub const max_pixel_count = 8192 * 8192;
+
 /// Where a decoder hands over frames it decoded on a hardware device.
 pub const FrameLocation = enum {
     /// Copied to memory, so later stages need not know where they were decoded.
@@ -51,6 +55,7 @@ pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threadin
         try codec_context.parameters_to_context(parameters);
     }
     codec_context.pkt_timebase = stream.time_base;
+    codec_context.max_pixels = max_pixel_count;
     if (maybe_hardware_device) |hardware_device| {
         codec_context.hw_device_ctx = av.av_buffer_ref(hardware_device) orelse return error.OutOfMemory;
     }

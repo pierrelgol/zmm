@@ -61,6 +61,9 @@ pub const Sample = struct {
 };
 
 pub const sample_png = @embedFile("samples/sample.png");
+
+/// 68 bytes of PNG whose header claims 12000 x 12000 pixels, 432 MB as RGB24.
+pub const claims_huge_png = @embedFile("samples/claims_12000x12000.png");
 pub const sample4_opus = @embedFile("samples/sample4.opus");
 
 /// The first MiB of Homebrew ffmpeg 9.0.2's `ffmpeg -i sample4.opus -f f32le -`.
