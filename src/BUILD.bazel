@@ -1,0 +1,30 @@
+load("@rules_zig//zig:defs.bzl", "zig_binary", "zig_library", "zig_test")
+
+_DEPS = [
+    "//src/audio",
+    "//src/av",
+    "//src/converter",
+    "//src/image",
+    "//src/media",
+    "//src/video",
+]
+
+zig_library(
+    name = "zmm",
+    main = "root.zig",
+    visibility = ["//visibility:public"],
+    deps = _DEPS,
+)
+
+zig_test(
+    name = "test",
+    size = "small",
+    main = "root.zig",
+    deps = _DEPS,
+)
+
+zig_binary(
+    name = "demo",
+    main = "main.zig",
+    deps = [":zmm"],
+)

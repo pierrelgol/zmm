@@ -1,6 +1,7 @@
 //! Decodes video packets into frames.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const av = @import("av");
 const media = @import("media");
@@ -26,10 +27,43 @@ pub const Options = struct {
     threading: media.Threading,
 };
 
+/// Decodes on the CPU.
 pub fn init(options: Options) InitError!Decoder {
     return .{
         .options = options,
-        .codec_context = try media.codec.openDecoder(options.stream, .VIDEO, options.threading),
+        .codec_context = try media.codec.openDecoder(options.stream, .VIDEO, options.threading, null),
+    };
+}
+
+/// Decodes on the platform's video hardware (VideoToolbox on macOS, NVDEC on Linux) when
+/// there is one and it supports the stream, otherwise on the CPU. Frames still arrive in
+/// memory, but in the hardware's pixel format (NV12 rather than YUV420P, say).
+pub fn initAccelerated(options: Options) InitError!Decoder {
+    var maybe_hardware_device = openPlatformDevice();
+    defer av.av_buffer_unref(&maybe_hardware_device);
+
+    return .{
+        .options = options,
+        .codec_context = try media.codec.openDecoder(options.stream, .VIDEO, options.threading, maybe_hardware_device),
+    };
+}
+
+/// Whether frames are decoded on a hardware device.
+pub fn isAccelerated(self: *const Decoder) bool {
+    return self.codec_context.hw_device_ctx != null;
+}
+
+/// Null when the machine has no such device, as on a Linux host without an NVIDIA GPU.
+fn openPlatformDevice() ?*av.BufferRef {
+    const device_type = platformDeviceType() orelse return null;
+    return device_type.create_device() catch null;
+}
+
+fn platformDeviceType() ?av.HWDeviceType {
+    return switch (builtin.os.tag) {
+        .macos => .VIDEOTOOLBOX,
+        .linux => .CUDA,
+        else => null,
     };
 }
 
@@ -41,6 +75,31 @@ pub fn deinit(self: *Decoder) void {
 /// stream's time base. Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
     return media.codec.decode(io, self.codec_context, self.options.stream.time_base, input, output);
+}
+
+test "accelerated decoding gives the reference picture in the hardware's format" {
+    var maybe_hardware_device = openPlatformDevice();
+    defer av.av_buffer_unref(&maybe_hardware_device);
+    if (maybe_hardware_device == null) {
+        return error.SkipZigTest;
+    }
+
+    // VideoToolbox refuses frames as small as testsrc2's 64x48.
+    const frame = try video_testing.decoding.firstWith(conformance.earth_mp4, initAccelerated);
+    defer stage.free(frame);
+    const reference = try video_testing.decoding.first(conformance.earth_mp4);
+    defer stage.free(reference);
+
+    // H.264 decoding is exact, so the hardware's luma plane matches the CPU's byte for byte.
+    try testing.expectEqual(av.PixelFormat.NV12, frame.format.pixel);
+    try testing.expectEqual(reference.width, frame.width);
+    try testing.expectEqual(reference.height, frame.height);
+    const width: usize = @intCast(frame.width);
+    for (0..@intCast(frame.height)) |row| {
+        const row_start = row * @as(usize, @intCast(frame.linesize[0]));
+        const reference_row_start = row * @as(usize, @intCast(reference.linesize[0]));
+        try testing.expectEqualSlices(u8, reference.data[0][reference_row_start..][0..width], frame.data[0][row_start..][0..width]);
+    }
 }
 
 test "decodes h264 to the reference frames" {

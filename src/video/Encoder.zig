@@ -22,8 +22,7 @@ pub const Options = struct {
     threading: media.Threading,
     /// Fails `init` with `error.OptionNotFound` when the encoder does not know one.
     codec_options: []const media.Option,
-    /// Frames between keyframes; 0 keeps the codec's default, which for openh264 is
-    /// a single keyframe at the start.
+    /// Frames between keyframes; 0 keeps the codec's default.
     keyframe_interval: u32,
     /// Puts the codec headers (H.264's SPS and PPS) in `stream().maybe_parameters`
     /// instead of the first packet. Set it to `Muxer.needsGlobalHeader`.
@@ -41,7 +40,26 @@ pub fn init(options: Options) InitError!Encoder {
         return error.FrameRateUnknown;
     }
 
-    const codec = try av.Codec.find_encoder(identity.codec_id);
+    // A platform's hardware encoders are compiled in for every GPU vendor it may have,
+    // so the first encoder that opens on this machine is the one used.
+    var maybe_last_error: ?InitError = null;
+    var iterator: ?*av.Codec.Iterator = null;
+    while (av.Codec.iterate(&iterator)) |codec| {
+        if (codec.id != identity.codec_id or !codec.is_encoder()) {
+            continue;
+        }
+
+        return initWith(codec, options) catch |err| {
+            maybe_last_error = err;
+            continue;
+        };
+    }
+
+    return maybe_last_error orelse error.EncoderNotFound;
+}
+
+fn initWith(codec: *const av.Codec, options: Options) InitError!Encoder {
+    const identity = options.stream;
 
     const codec_context = try av.Codec.Context.alloc(codec);
     errdefer codec_context.free();
@@ -49,7 +67,7 @@ pub fn init(options: Options) InitError!Encoder {
     options.threading.apply(codec_context);
     codec_context.width = @intCast(identity.width);
     codec_context.height = @intCast(identity.height);
-    codec_context.pix_fmt = media.codec.supportedFormat(av.PixelFormat, codec.pix_fmts, identity.pixel_format);
+    codec_context.pix_fmt = media.codec.supportedFormat(av.PixelFormat, try codec.supported_config(av.PixelFormat, .PIX_FORMAT), identity.pixel_format);
     // The input's time base keeps variable frame rate timestamps exact; the frame rate only guides rate control.
     codec_context.time_base = identity.time_base;
     codec_context.framerate = identity.frame_rate;
@@ -100,8 +118,10 @@ pub fn run(self: *Encoder, io: Io, input: *stage.FrameQueue, output: *stage.Pack
 }
 
 test "h264 takes yuv420p frames" {
+    try video_testing.requireH264Encoder();
+
     var encoder: Encoder = try .init(.{
-        .stream = video_testing.testsrc2Stream(.H264),
+        .stream = video_testing.encodeClipStream(.H264),
         .threading = .default,
         .codec_options = &.{},
         .keyframe_interval = 0,
@@ -113,8 +133,10 @@ test "h264 takes yuv420p frames" {
 }
 
 test "global header moves the parameter sets out of the packets" {
+    try video_testing.requireH264Encoder();
+
     var encoder: Encoder = try .init(.{
-        .stream = video_testing.testsrc2Stream(.H264),
+        .stream = video_testing.encodeClipStream(.H264),
         .threading = .default,
         .codec_options = &.{},
         .keyframe_interval = 0,
@@ -127,8 +149,10 @@ test "global header moves the parameter sets out of the packets" {
 }
 
 test "unknown options are rejected" {
+    try video_testing.requireH264Encoder();
+
     try testing.expectError(error.OptionNotFound, Encoder.init(.{
-        .stream = video_testing.testsrc2Stream(.H264),
+        .stream = video_testing.encodeClipStream(.H264),
         .threading = .default,
         .codec_options = &.{.{ .key = "no_such_option", .value = "1" }},
         .keyframe_interval = 0,
@@ -137,8 +161,10 @@ test "unknown options are rejected" {
 }
 
 test "known options are applied" {
+    try video_testing.requireH264Encoder();
+
     var encoder: Encoder = try .init(.{
-        .stream = video_testing.testsrc2Stream(.H264),
+        .stream = video_testing.encodeClipStream(.H264),
         .threading = .default,
         .codec_options = &.{.{ .key = "profile", .value = "main" }},
         .keyframe_interval = 0,
@@ -148,7 +174,9 @@ test "known options are applied" {
 }
 
 test "variable frame rate timestamps survive encoding" {
-    var identity = video_testing.testsrc2Stream(.H264);
+    try video_testing.requireH264Encoder();
+
+    var identity = video_testing.encodeClipStream(.H264);
     identity.time_base = video_testing.time_base;
 
     const frame_pts = [_]i64{ 0, 40, 130, 135, 400, 1000 };
@@ -162,13 +190,21 @@ test "variable frame rate timestamps survive encoding" {
     }, &frame_pts, &packets_out);
 
     try testing.expectEqual(frame_pts.len, packets.len);
-    for (frame_pts, packets) |pts, packet| {
-        try testing.expectEqual(pts, packet.pts);
+
+    // B-frames reorder packets into decode order, so only the set of timestamps is compared.
+    var packet_pts: [frame_pts.len]i64 = undefined;
+    for (packets, &packet_pts) |packet, *pts| {
+        pts.* = packet.pts;
     }
+    std.mem.sort(i64, &packet_pts, {}, std.sort.asc(i64));
+
+    try testing.expectEqualSlices(i64, &frame_pts, &packet_pts);
 }
 
 test "keyframe interval sets how often keyframes come" {
-    var identity = video_testing.testsrc2Stream(.H264);
+    try video_testing.requireH264Encoder();
+
+    var identity = video_testing.encodeClipStream(.H264);
     identity.time_base = video_testing.time_base;
 
     var frame_pts: [12]i64 = undefined;

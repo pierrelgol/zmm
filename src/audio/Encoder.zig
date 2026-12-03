@@ -48,7 +48,7 @@ pub fn init(options: Options) InitError!Encoder {
     const codec_context = try av.Codec.Context.alloc(codec);
     errdefer codec_context.free();
 
-    codec_context.sample_fmt = media.codec.supportedFormat(av.SampleFormat, codec.sample_fmts, identity.sample_format);
+    codec_context.sample_fmt = media.codec.supportedFormat(av.SampleFormat, try codec.supported_config(av.SampleFormat, .SAMPLE_FORMAT), identity.sample_format);
     codec_context.sample_rate = @intCast(identity.sample_rate);
     codec_context.ch_layout = .from_channel_count(@intCast(identity.channel_count));
     codec_context.time_base = .{ .num = 1, .den = @intCast(identity.sample_rate) };

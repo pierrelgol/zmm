@@ -60,7 +60,7 @@ pub fn init(demuxer: *Demuxer, output: *Io.Writer, options: Options) InitError!T
     const maybe_audio_index = try audioIndex(demuxer, options.copy_audio);
     const input_identity = demuxer.stream(video_index);
 
-    var decoder: Decoder = try .init(.{ .stream = input_identity, .threading = options.threading });
+    var decoder: Decoder = try .initAccelerated(.{ .stream = input_identity, .threading = options.threading });
     errdefer decoder.deinit();
 
     var muxer: Muxer = try .init(output, options.format_name);
@@ -192,8 +192,10 @@ fn connectable(stream_index: usize) error{TooManyStreams}!usize {
 }
 
 test "an output that fails stops the pipeline without leaking or hanging" {
-    var input: Io.Reader = .fixed(conformance.testsrc2_h264_yuv);
-    var demuxer: Demuxer = try .init(&input, video_testing.testsrc2_raw_input);
+    try video_testing.requireH264Encoder();
+
+    var input: Io.Reader = .fixed(conformance.encode_clip_yuv);
+    var demuxer: Demuxer = try .init(&input, video_testing.encode_clip_raw_input);
     defer demuxer.deinit();
 
     var too_small: [64]u8 = undefined;
@@ -216,14 +218,18 @@ test "an output that fails stops the pipeline without leaking or hanging" {
 }
 
 test "frames in another pixel format are converted for the encoder" {
+    try video_testing.requireH264Encoder();
+
     // NV12 carries the same samples as YUV420P with U and V interleaved in one plane.
-    var nv12: [conformance.testsrc2_h264_yuv.len]u8 = undefined;
-    const luma_size = conformance.testsrc2_width * conformance.testsrc2_height;
+    const nv12 = try testing.allocator.alloc(u8, conformance.encode_clip_yuv.len);
+    defer testing.allocator.free(nv12);
+
+    const luma_size = conformance.encode_clip_width * conformance.encode_clip_height;
     const chroma_size = luma_size / 4;
     var frame_start: usize = 0;
-    while (frame_start < nv12.len) : (frame_start += conformance.testsrc2_frame_size) {
-        const yuv = conformance.testsrc2_h264_yuv[frame_start..][0..conformance.testsrc2_frame_size];
-        const frame = nv12[frame_start..][0..conformance.testsrc2_frame_size];
+    while (frame_start < nv12.len) : (frame_start += conformance.encode_clip_frame_size) {
+        const yuv = conformance.encode_clip_yuv[frame_start..][0..conformance.encode_clip_frame_size];
+        const frame = nv12[frame_start..][0..conformance.encode_clip_frame_size];
 
         @memcpy(frame[0..luma_size], yuv[0..luma_size]);
         for (0..chroma_size) |chroma_index| {
@@ -232,10 +238,10 @@ test "frames in another pixel format are converted for the encoder" {
         }
     }
 
-    const encoded = try video_testing.transcode(&nv12, .{
+    const encoded = try video_testing.transcode(nv12, .{
         .maybe_format_name = "rawvideo",
         .format_options = &.{
-            .{ .key = "video_size", .value = "64x48" },
+            .{ .key = "video_size", .value = "320x240" },
             .{ .key = "pixel_format", .value = "nv12" },
             .{ .key = "framerate", .value = "10" },
         },
@@ -254,12 +260,14 @@ test "frames in another pixel format are converted for the encoder" {
     const decoded = try video_testing.decoding.toBytes(encoded, .default);
     defer testing.allocator.free(decoded);
 
-    try testing.expectEqual(conformance.testsrc2_h264_yuv.len, decoded.len);
-    try testing.expect(media.testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
+    try testing.expectEqual(conformance.encode_clip_yuv.len, decoded.len);
+    try testing.expect(media.testing.meanDifference(conformance.encode_clip_yuv, decoded) < 4.0);
 }
 
 test "encoded frames decode back close to the original" {
-    const encoded = try video_testing.transcode(conformance.testsrc2_h264_yuv, video_testing.testsrc2_raw_input, .{
+    try video_testing.requireH264Encoder();
+
+    const encoded = try video_testing.transcode(conformance.encode_clip_yuv, video_testing.encode_clip_raw_input, .{
         .codec_id = .H264,
         .bit_rate = 500_000,
         .codec_options = &.{},
@@ -276,13 +284,15 @@ test "encoded frames decode back close to the original" {
     const decoded = try video_testing.decoding.toBytes(encoded, .default);
     defer testing.allocator.free(decoded);
 
-    try testing.expectEqual(conformance.testsrc2_h264_yuv.len, decoded.len);
+    try testing.expectEqual(conformance.encode_clip_yuv.len, decoded.len);
 
     // H.264 is lossy; at 500 kbit/s this clip should stay within a few levels per byte on average.
-    try testing.expect(media.testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
+    try testing.expect(media.testing.meanDifference(conformance.encode_clip_yuv, decoded) < 4.0);
 }
 
 test "transcoded containers decode back close to the original" {
+    try video_testing.requireH264Encoder();
+
     const containers = [_]struct { format_name: [*:0]const u8, format_options: []const Option }{
         .{ .format_name = "matroska", .format_options = &.{} },
         .{ .format_name = "mpegts", .format_options = &.{} },
@@ -290,7 +300,7 @@ test "transcoded containers decode back close to the original" {
     };
 
     for (containers) |container| {
-        const encoded = try video_testing.transcode(conformance.testsrc2_h264_yuv, video_testing.testsrc2_raw_input, .{
+        const encoded = try video_testing.transcode(conformance.encode_clip_yuv, video_testing.encode_clip_raw_input, .{
             .codec_id = .H264,
             .bit_rate = 500_000,
             .codec_options = &.{},
@@ -305,7 +315,7 @@ test "transcoded containers decode back close to the original" {
         const decoded = try video_testing.decoding.toBytes(encoded, .default);
         defer testing.allocator.free(decoded);
 
-        try testing.expectEqual(conformance.testsrc2_h264_yuv.len, decoded.len);
-        try testing.expect(media.testing.meanDifference(conformance.testsrc2_h264_yuv, decoded) < 4.0);
+        try testing.expectEqual(conformance.encode_clip_yuv.len, decoded.len);
+        try testing.expect(media.testing.meanDifference(conformance.encode_clip_yuv, decoded) < 4.0);
     }
 }

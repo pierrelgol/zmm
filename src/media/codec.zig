@@ -24,7 +24,9 @@ pub const Error = av.Error || Io.Cancelable;
 pub const OpenDecoderError = av.Error || error{MediaTypeMismatch};
 
 /// Opens a decoder for `stream`, which must be of `media_type`.
-pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threading) OpenDecoderError!*av.Codec.Context {
+/// With `maybe_hardware_device`, the decoder holds its own reference to it and decodes on
+/// the device when it supports the stream, otherwise on the CPU.
+pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threading, maybe_hardware_device: ?*av.BufferRef) OpenDecoderError!*av.Codec.Context {
     if (stream.media_type != media_type) {
         return error.MediaTypeMismatch;
     }
@@ -38,6 +40,9 @@ pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threadin
         try codec_context.parameters_to_context(parameters);
     }
     codec_context.pkt_timebase = stream.time_base;
+    if (maybe_hardware_device) |hardware_device| {
+        codec_context.hw_device_ctx = av.av_buffer_ref(hardware_device) orelse return error.OutOfMemory;
+    }
     threading.apply(codec_context);
 
     try open(codec_context, codec, &.{});
@@ -62,17 +67,16 @@ pub fn setGlobalHeader(codec_context: *av.Codec.Context, global_header: bool) vo
 }
 
 /// `wanted` when the codec takes it, otherwise the codec's preferred format.
-pub fn supportedFormat(comptime Format: type, maybe_supported: ?[*:.NONE]const Format, wanted: Format) Format {
-    const supported = maybe_supported orelse return wanted;
-
-    var index: usize = 0;
-    while (supported[index] != .NONE) : (index += 1) {
-        if (supported[index] == wanted) {
-            return wanted;
-        }
+pub fn supportedFormat(comptime Format: type, supported: []const Format, wanted: Format) Format {
+    if (supported.len == 0) {
+        return wanted;
     }
 
-    return supported[0];
+    if (std.mem.indexOfScalar(Format, supported, wanted) == null) {
+        return supported[0];
+    }
+
+    return wanted;
 }
 
 /// The whole of a decoder stage: decodes the packets of `input` into frames sent to
@@ -120,12 +124,29 @@ fn sendDecodedFrames(io: Io, codec_context: *av.Codec.Context, time_base: av.Rat
             }
         };
 
-        frame.pts = frame.best_effort_timestamp;
-        frame.time_base = time_base;
-        if (!try send(io, output, frame)) {
+        const memory_frame = try toMemory(frame);
+        memory_frame.pts = memory_frame.best_effort_timestamp;
+        memory_frame.time_base = time_base;
+        if (!try send(io, output, memory_frame)) {
             return false;
         }
     }
+}
+
+/// Copies a frame decoded on a hardware device to memory, so later stages need not know
+/// where it was decoded; takes ownership of `frame`.
+fn toMemory(frame: *av.Frame) av.Error!*av.Frame {
+    if (frame.hw_frames_ctx == null) {
+        return frame;
+    }
+    defer free(frame);
+
+    const memory_frame = try allocFrame();
+    errdefer free(memory_frame);
+
+    _ = try av.wrap(av.av_hwframe_transfer_data(memory_frame, frame, 0));
+    _ = try av.wrap(av.av_frame_copy_props(memory_frame, frame));
+    return memory_frame;
 }
 
 /// The whole of an encoder stage for codecs that take frames as they come: encodes the

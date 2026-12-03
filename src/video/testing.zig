@@ -18,12 +18,18 @@ const stage = media.stage;
 /// Decodes the best video stream of containers to packed frames.
 pub const decoding = media.testing.Decoding(Decoder, .VIDEO, raw.writeFrame);
 
-pub fn testsrc2Stream(codec_id: av.Codec.ID) media.Stream {
+/// Skips tests that encode H.264 when ffmpeg has no H.264 encoder: the Bazel build
+/// only has the platform's hardware encoder (VideoToolbox on macOS, NVENC on Linux).
+pub fn requireH264Encoder() error{SkipZigTest}!void {
+    _ = av.Codec.find_encoder(.H264) catch return error.SkipZigTest;
+}
+
+pub fn encodeClipStream(codec_id: av.Codec.ID) media.Stream {
     return .{
         .media_type = .VIDEO,
         .codec_id = codec_id,
-        .width = conformance.testsrc2_width,
-        .height = conformance.testsrc2_height,
+        .width = conformance.encode_clip_width,
+        .height = conformance.encode_clip_height,
         .pixel_format = .YUV420P,
         .frame_rate = .{ .num = 10, .den = 1 },
         .sample_rate = 0,
@@ -119,11 +125,11 @@ fn collectPackets(io: Io, packets: *stage.PacketQueue, packets_out: []EncodedPac
 
 pub const time_base: av.Rational = .{ .num = 1, .den = 1000 };
 
-/// 64x48 YUV420P frames at 10 fps, as the testsrc2 references are stored.
-pub const testsrc2_raw_input: Demuxer.Options = .{
+/// `conformance.encode_clip_yuv`: 320x240 YUV420P frames at 10 fps.
+pub const encode_clip_raw_input: Demuxer.Options = .{
     .maybe_format_name = "rawvideo",
     .format_options = &.{
-        .{ .key = "video_size", .value = "64x48" },
+        .{ .key = "video_size", .value = "320x240" },
         .{ .key = "pixel_format", .value = "yuv420p" },
         .{ .key = "framerate", .value = "10" },
     },

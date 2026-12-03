@@ -62,6 +62,11 @@ pub fn Decoding(comptime Decoder: type, comptime media_type: av.MediaType, compt
 
         /// The first frame; the caller frees it with `stage.free`.
         pub fn first(container: []const u8) !*av.Frame {
+            return firstWith(container, Decoder.init);
+        }
+
+        /// The first frame from a decoder opened by `init`; the caller frees it with `stage.free`.
+        pub fn firstWith(container: []const u8, init: *const fn (Decoder.Options) Decoder.InitError!Decoder) !*av.Frame {
             const io = testing.io;
 
             var input: Io.Reader = .fixed(container);
@@ -70,7 +75,7 @@ pub fn Decoding(comptime Decoder: type, comptime media_type: av.MediaType, compt
 
             const stream_index = try demuxer.bestStream(media_type);
 
-            var decoder: Decoder = try .init(.{ .stream = demuxer.stream(stream_index), .threading = .default });
+            var decoder: Decoder = try init(.{ .stream = demuxer.stream(stream_index), .threading = .default });
             defer decoder.deinit();
 
             var packet_buffer: [2]*av.Packet = undefined;

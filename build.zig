@@ -8,6 +8,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    // The fork ships bindings for its own FFmpeg 8.1.3; src/av follows the
+    // 9.0.1 the Bazel build uses.
     const av_mod = ffmpeg_dep.module("av");
 
     // Each package only imports those below it: media, then converter, image, video;

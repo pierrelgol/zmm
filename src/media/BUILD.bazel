@@ -1,0 +1,29 @@
+load("@rules_zig//zig:defs.bzl", "zig_library", "zig_test")
+
+zig_library(
+    name = "media",
+    srcs = glob(
+        ["*.zig"],
+        exclude = ["root.zig"],
+    ),
+    main = "root.zig",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/av",
+        "//src/conformance",
+    ],
+)
+
+zig_test(
+    name = "test",
+    size = "small",
+    srcs = glob(
+        ["*.zig"],
+        exclude = ["root.zig"],
+    ),
+    main = "root.zig",
+    deps = [
+        "//src/av",
+        "//src/conformance",
+    ],
+)

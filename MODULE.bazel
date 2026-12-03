@@ -1,0 +1,91 @@
+module(
+    name = "zmm",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "ffmpeg", version = "9.0.1.beta.bcr.6")
+bazel_dep(name = "llvm", version = "0.8.27")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_zig", version = "0.17.0")
+bazel_dep(name = "with_cfg.bzl", version = "0.14.6")
+
+zig = use_extension("@rules_zig//zig:extensions.bzl", "zig", dev_dependency = True)
+zig.toolchain(zig_version = "0.17.0")
+use_repo(zig, "zig_toolchains")
+
+register_toolchains(
+    "@rules_zig//zig/target:all",
+    dev_dependency = True,
+)
+
+register_toolchains(
+    "@zig_toolchains//:all",
+    dev_dependency = True,
+)
+
+register_toolchains(
+    "@llvm//toolchain:all",
+    dev_dependency = True,
+)
+
+# avutil links AVFoundation, AppKit, AudioToolbox, CoreImage, CoreMedia, CoreVideo,
+# Security and VideoToolbox on macOS; the rest are what their headers and
+# re-exports pull in, plus Foundation for the llvm tools.
+osx = use_extension("@llvm//extensions:osx.bzl", "osx")
+osx.frameworks(names = [
+    "AppKit",
+    "ApplicationServices",
+    "ATS",
+    "AudioToolbox",
+    "AVFAudio",
+    "AVFoundation",
+    "AVRouting",
+    "CFNetwork",
+    "ColorSync",
+    "CoreAudio",
+    "CoreAudioTypes",
+    "CoreData",
+    "CoreFoundation",
+    "CoreGraphics",
+    "CoreImage",
+    "CoreMedia",
+    "CoreServices",
+    "CoreText",
+    "CoreVideo",
+    "DiskArbitration",
+    "FontServices",
+    "Foundation",
+    "HIServices",
+    "ImageIO",
+    "IOKit",
+    "IOSurface",
+    "Kernel",
+    "Metal",
+    "OpenGL",
+    "OSLog",
+    "PrintCore",
+    "QD",
+    "QuartzCore",
+    "Security",
+    "SpeechSynthesis",
+    "Symbols",
+    "SystemConfiguration",
+    "UniformTypeIdentifiers",
+    "VideoToolbox",
+])
+
+# mp3dec reads avio_size() into an unsigned integer, so the -ENOSYS of an
+# unseekable custom IO becomes a huge size and corrupts the Xing duration.
+# Root-module only: consumers must carry the same override.
+single_version_override(
+    module_name = "ffmpeg",
+    patch_strip = 1,
+    patches = [
+        "//bazel:ffmpeg_mp3dec_unseekable_size.patch",
+        # The registry module only wires NVENC; this compiles nvdec.c and sets CONFIG_NVDEC
+        # for the *_nvdec_hwaccel flags. They rely on an NVENC encoder being enabled too,
+        # which pulls in hwcontext_cuda.c and ffnvcodec.
+        "//bazel:ffmpeg_nvdec.patch",
+    ],
+)

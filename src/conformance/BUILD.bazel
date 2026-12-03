@@ -1,0 +1,20 @@
+load("@rules_zig//zig:defs.bzl", "zig_library", "zig_test")
+
+zig_library(
+    name = "conformance",
+    extra_srcs = glob(["samples/**"]),
+    main = "root.zig",
+    visibility = ["//visibility:public"],
+)
+
+zig_test(
+    name = "test",
+    size = "medium",
+    main = "conformance.zig",
+    deps = [
+        ":conformance",
+        "//src/audio",
+        "//src/image",
+        "//src/video",
+    ],
+)

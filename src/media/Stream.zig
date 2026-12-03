@@ -68,5 +68,5 @@ fn sampleFormat(parameters: *const av.Codec.Parameters) av.SampleFormat {
         return .NONE;
     }
 
-    return @enumFromInt(parameters.format);
+    return @fromBackingInt(@intCast(parameters.format));
 }

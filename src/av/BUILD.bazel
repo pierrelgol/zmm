@@ -1,0 +1,45 @@
+load("@rules_zig//zig:defs.bzl", "zig_c_library", "zig_library", "zig_test")
+load("//bazel:ffmpeg.bzl", "ffmpeg_library")
+
+ffmpeg_library(
+    name = "ffmpeg",
+    hdrs = ["ffmpeg.h"],
+    deps = [
+        "@ffmpeg//:avcodec",
+        "@ffmpeg//:avformat",
+        "@ffmpeg//:avutil",
+        "@ffmpeg//:swresample",
+        "@ffmpeg//:swscale",
+    ],
+)
+
+zig_library(
+    name = "av",
+    main = "av.zig",
+    visibility = ["//visibility:public"],
+    deps = [":ffmpeg"],
+)
+
+zig_c_library(
+    name = "ffmpeg_c",
+    cdeps = [":ffmpeg"],
+)
+
+zig_test(
+    name = "layout_test",
+    main = "layout_test.zig",
+    deps = [
+        ":av",
+        ":ffmpeg_c",
+    ],
+)
+
+# Bazel only: the zig build links the fork, which enables every component.
+zig_test(
+    name = "components_test",
+    main = "components_test.zig",
+    deps = [
+        ":av",
+        ":ffmpeg_c",
+    ],
+)

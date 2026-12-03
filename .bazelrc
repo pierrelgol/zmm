@@ -1,0 +1,7 @@
+# Link Zig through the C++ toolchain, as zml and monorepo do, so the hermetic
+# macOS SDK frameworks that avutil needs are found.
+common --@rules_zig//zig/settings:use_cc_common_link=true
+common --@rules_zig//zig/settings:host_use_cc_common_link=true
+
+common --enable_platform_specific_config
+

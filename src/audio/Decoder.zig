@@ -30,7 +30,7 @@ pub const Options = struct {
 pub fn init(options: Options) InitError!Decoder {
     return .{
         .options = options,
-        .codec_context = try media.codec.openDecoder(options.stream, .AUDIO, options.threading),
+        .codec_context = try media.codec.openDecoder(options.stream, .AUDIO, options.threading, null),
     };
 }
 

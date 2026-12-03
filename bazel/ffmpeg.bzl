@@ -1,0 +1,91 @@
+"""FFmpeg from the Bazel Central Registry, restricted to the components zmm uses."""
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@with_cfg.bzl", "with_cfg")
+
+# Every other component, protocols included, stays disabled: zmm only reads
+# and writes through custom IO, and each extra demuxer is attack surface.
+FFMPEG_COMPONENTS = [
+    "h264_decoder",
+    "hevc_decoder",
+    "vp9_decoder",
+    "mjpeg_decoder",
+    "png_decoder",
+    "ppm_decoder",
+    # Not mp3_decoder: the registry orders codec_list alphabetically, so the
+    # fixed-point decoder would shadow the float one upstream ffmpeg picks.
+    "mp3float_decoder",
+    "vorbis_decoder",
+    "opus_decoder",
+    "pcm_s16le_decoder",
+    "aac_decoder",
+    "flac_decoder",
+    "rawvideo_decoder",
+    "aac_encoder",
+    "flac_encoder",
+    "png_encoder",
+    "mjpeg_encoder",
+    "ppm_encoder",
+    "rawvideo_encoder",
+    "mov_demuxer",
+    "matroska_demuxer",
+    "ogg_demuxer",
+    "wav_demuxer",
+    "mp3_demuxer",
+    "ivf_demuxer",
+    "hevc_demuxer",
+    "h264_demuxer",
+    "image_jpeg_pipe_demuxer",
+    "image_png_pipe_demuxer",
+    "image_ppm_pipe_demuxer",
+    "rawvideo_demuxer",
+    "mpegts_demuxer",
+    "flac_demuxer",
+    "aac_demuxer",
+    "matroska_muxer",
+    "mp4_muxer",
+    "mov_muxer",
+    "mpegts_muxer",
+    "h264_muxer",
+    "rawvideo_muxer",
+    "h264_parser",
+    "hevc_parser",
+    "aac_parser",
+    "mpegaudio_parser",
+    "vorbis_parser",
+    "opus_parser",
+    "vp9_parser",
+    "mjpeg_parser",
+    "png_parser",
+    "pnm_parser",
+    "flac_parser",
+    "h264_mp4toannexb_bsf",
+    "extract_extradata_bsf",
+]
+
+# H.264 encoding comes from the platform's hardware encoder, so neither x264 (GPL)
+# nor openh264 (not in the registry) ships with zmm. Decoding uses the same hardware
+# when there is one and falls back to the CPU decoders above.
+_HARDWARE_COMPONENTS = {
+    "h264_nvdec_hwaccel": "@platforms//os:linux",
+    "h264_nvenc_encoder": "@platforms//os:linux",
+    "h264_videotoolbox_encoder": "@platforms//os:macos",
+    "h264_videotoolbox_hwaccel": "@platforms//os:macos",
+    "hevc_nvdec_hwaccel": "@platforms//os:linux",
+    "hevc_videotoolbox_hwaccel": "@platforms//os:macos",
+    "vp9_nvdec_hwaccel": "@platforms//os:linux",
+    "vp9_videotoolbox_hwaccel": "@platforms//os:macos",
+}
+
+def _enable_components(builder):
+    builder = builder.set(Label("@ffmpeg//:enable_openssl"), False)
+    for component in FFMPEG_COMPONENTS:
+        builder = builder.set(Label("@ffmpeg//:enable_" + component), True)
+    for component, platform in _HARDWARE_COMPONENTS.items():
+        builder = builder.set(Label("@ffmpeg//:enable_" + component), select({
+            platform: True,
+            "//conditions:default": False,
+        }))
+    return builder
+
+ffmpeg_library, _ffmpeg_library_internal = _enable_components(with_cfg(cc_library)).build()
