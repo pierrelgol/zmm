@@ -605,7 +605,6 @@ test "raw pcm holds the tone as it is, and reads back once told its layout" {
 }
 
 test "a second of tone survives every format speech APIs return" {
-    // MP3 is in //src/audio:mp3_test, outside the zig build, whose LAME traps on undefined shifts.
     const formats = [_]audio_testing.ToneFormat{
         .{ .codec_id = .PCM_S16LE, .sample_format = .S16, .format_name = "wav", .lossless = true },
         .{ .codec_id = .PCM_F32LE, .sample_format = .FLT, .format_name = "wav", .lossless = true },
@@ -614,6 +613,7 @@ test "a second of tone survives every format speech APIs return" {
         .{ .codec_id = .PCM_ALAW, .sample_format = .S16, .format_name = "wav", .lossless = false },
         .{ .codec_id = .OPUS, .sample_format = .FLT, .format_name = "ogg", .lossless = false },
         .{ .codec_id = .OPUS, .sample_format = .FLT, .format_name = "webm", .lossless = false },
+        .{ .codec_id = .MP3, .sample_format = .FLTP, .format_name = "mp3", .lossless = false },
         .{ .codec_id = .AAC, .sample_format = .FLTP, .format_name = "adts", .lossless = false },
     };
 

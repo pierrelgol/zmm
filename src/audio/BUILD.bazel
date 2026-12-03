@@ -4,10 +4,7 @@ zig_library(
     name = "audio",
     srcs = glob(
         ["*.zig"],
-        exclude = [
-            "mp3_test.zig",
-            "root.zig",
-        ],
+        exclude = ["root.zig"],
     ),
     main = "root.zig",
     visibility = ["//visibility:public"],
@@ -24,10 +21,7 @@ zig_test(
     size = "small",
     srcs = glob(
         ["*.zig"],
-        exclude = [
-            "mp3_test.zig",
-            "root.zig",
-        ],
+        exclude = ["root.zig"],
     ),
     main = "root.zig",
     deps = [
@@ -36,11 +30,4 @@ zig_test(
         "//src/converter",
         "//src/media",
     ],
-)
-
-zig_test(
-    name = "mp3_test",
-    size = "small",
-    main = "mp3_test.zig",
-    deps = [":audio"],
 )

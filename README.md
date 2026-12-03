@@ -27,7 +27,8 @@ A module that depends on zmm needs, in its own `MODULE.bazel` and `.bazelrc`:
   ```
 
   and, to remove undefined behaviour from MP3 encoding (without it MP3 still
-  works, as every distribution ships LAME):
+  works, as every distribution ships LAME; the fork's zig build instead turns off
+  only that sanitizer check for LAME):
 
   ```starlark
   single_version_override(
@@ -69,5 +70,4 @@ could not fall back.
 `zig build` still links the `../ffmpeg` fork (FFmpeg 8.1.3) through the fork's
 own bindings; `src/av` follows the 9.0.1 that Bazel builds, and
 `//src/av:layout_test` checks it against the translated headers. The fork has
-no dav1d or libopus and an unpatched LAME, so the AV1, libopus and MP3 tests
-run under Bazel only.
+no dav1d or libopus, so the AV1 and libopus tests run under Bazel only.
