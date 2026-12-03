@@ -1,5 +1,6 @@
 //! Keeps the frames a video model looks at: the first frame of each `interval` of
-//! presentation time, up to `max_frame_count`, as Qwen2-VL takes 2 frames a second.
+//! presentation time, up to `max_frame_count`. `spreadInterval` picks the interval
+//! as Qwen2-VL samples: a set rate, slowed down to fit the cap over the whole clip.
 //! Placed right after the decoder, so only kept frames get scaled, and it stops the
 //! stages before it once it has all its frames.
 //! shortcut: the decoder still decodes every frame in between; skip non-reference frames
@@ -41,6 +42,25 @@ pub fn init(options: Options) Sampler {
         .kept_count = 0,
         .next_interval_index = std.math.minInt(i64),
     };
+}
+
+/// The interval for at most `max_frames_per_second`, lengthened so that `max_frame_count`
+/// frames spread over all of a clip lasting `duration_microseconds`, from `Demuxer.maybeDuration`.
+pub fn spreadInterval(max_frames_per_second: av.Rational, duration_microseconds: i64, max_frame_count: usize) av.Rational {
+    std.debug.assert(max_frames_per_second.num > 0 and max_frames_per_second.den > 0);
+    std.debug.assert(duration_microseconds > 0 and max_frame_count > 0);
+
+    const rate_interval: av.Rational = .{ .num = max_frames_per_second.den, .den = max_frames_per_second.num };
+    // In milliseconds, so that clips of days still fit a rational's numerator.
+    const frame_count: i64 = @intCast(max_frame_count);
+    const spread_milliseconds = std.math.divCeil(i64, duration_microseconds, 1000 * frame_count) catch unreachable;
+    const spread_interval: av.Rational = .{ .num = @intCast(@min(spread_milliseconds, std.math.maxInt(c_int))), .den = 1000 };
+
+    if (av.Rational.compare_ts(1, rate_interval, 1, spread_interval) == .lt) {
+        return spread_interval;
+    }
+
+    return rate_interval;
 }
 
 /// Sends the frames to keep from `input` to `output`, with their `pts`, and frees the
@@ -98,6 +118,27 @@ test "keeps two frames a second until it has enough, then stops the decoding" {
         try testing.expectApproxEqAbs(0.5, next_time - time, 1.0 / 30.0);
     }
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "a spread interval covers the whole clip with the frames allowed" {
+    var memory: Demuxer.Memory = .init(conformance.earth_mp4);
+    var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
+    const duration_microseconds = demuxer.maybeDuration() orelse return error.TestExpectedDuration;
+    demuxer.deinit();
+
+    const interval = spreadInterval(.{ .num = 2, .den = 1 }, duration_microseconds, 8);
+    const times = try sampledTimes(conformance.earth_mp4, .{ .interval = interval, .max_frame_count = 8 });
+    defer testing.allocator.free(times);
+
+    try testing.expectEqual(8, times.len);
+    try testing.expect(times[times.len - 1] > 26.0);
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "a short clip keeps the set rate" {
+    const one_second = 1_000_000;
+    const interval = spreadInterval(.{ .num = 2, .den = 1 }, one_second, 8);
+    try testing.expectEqual(av.Rational{ .num = 1, .den = 2 }, interval);
 }
 
 test "a clip shorter than the frames asked for gives one frame per interval" {

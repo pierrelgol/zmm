@@ -101,6 +101,16 @@ pub fn stream(self: *const Demuxer, stream_index: usize) Stream {
 }
 
 /// Index of the stream of `media_type` a player would pick.
+/// How long the container says it lasts, in microseconds; null when it does not say,
+/// as for a stream without an index.
+pub fn maybeDuration(self: *const Demuxer) ?i64 {
+    if (self.format_context.duration == av.NOPTS_VALUE or self.format_context.duration <= 0) {
+        return null;
+    }
+
+    return self.format_context.duration;
+}
+
 pub fn bestStream(self: *Demuxer, media_type: av.MediaType) av.Error!usize {
     const stream_index, _ = try self.format_context.find_best_stream(media_type, -1, -1);
     return stream_index;
