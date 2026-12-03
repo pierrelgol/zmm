@@ -6,6 +6,9 @@ const testing = std.testing;
 const conformance = @import("conformance");
 
 const audio = @import("audio");
+const av = @import("av");
+const converter = @import("converter");
+const media = @import("media");
 const image = @import("image");
 const video = @import("video");
 
@@ -47,6 +50,43 @@ test "opus decodes within a float step of ffmpeg on every architecture" {
     for (reference_samples, decoded_samples) |reference_sample, decoded_sample| {
         try testing.expectApproxEqAbs(reference_sample, decoded_sample, conformance.opus_tolerance);
     }
+}
+
+test "oriented pictures turn upright as their orientation says" {
+    for (conformance.oriented_samples) |sample| {
+        const frame = try decodeFirst(sample);
+
+        var pixel_converter: converter.Pixel = try .initUpright(.{
+            .width = sample.upright_width,
+            .height = sample.upright_height,
+            .pixel_format = .RGB24,
+        });
+        defer pixel_converter.deinit();
+
+        const upright = try pixel_converter.convert(frame);
+        defer media.stage.free(upright);
+
+        try testing.expect(media.Orientation.ofFrame(upright).isUpright());
+
+        var hasher: std.crypto.hash.sha2.Sha256 = .init(.{});
+        const row_size = sample.upright_width * 3;
+        for (0..sample.upright_height) |row| {
+            const row_start = row * @as(usize, @intCast(upright.linesize[0]));
+            hasher.update(upright.data[0][row_start..][0..row_size]);
+        }
+        const digest = std.fmt.bytesToHex(hasher.finalResult(), .lower);
+        if (!std.mem.eql(u8, sample.expectedSha256(), &digest)) {
+            std.debug.print("{s}: turned to {s}, ffmpeg to {s}\n", .{ sample.name, &digest, sample.expectedSha256() });
+            return error.TestExpectedEqual;
+        }
+    }
+}
+
+fn decodeFirst(sample: conformance.OrientedSample) !*av.Frame {
+    return switch (sample.media_type) {
+        .video => video.testing.decoding.first(sample.bytes),
+        .image => image.testing.decoding.first(sample.bytes),
+    };
 }
 
 fn decodeInto(sample: conformance.Sample, output: *Io.Writer) !void {

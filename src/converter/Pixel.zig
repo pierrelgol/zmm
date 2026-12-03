@@ -1,4 +1,5 @@
-//! Converts video frames and images to one size and pixel format, as an encoder needs them.
+//! Converts video frames and images to one size and pixel format, as an encoder or a
+//! model needs them, and optionally turns them upright.
 
 const std = @import("std");
 const Io = std.Io;
@@ -12,6 +13,7 @@ const converter_testing = @import("testing.zig");
 const Pixel = @This();
 
 target: Format,
+upright: bool,
 sws_context: *av.sws.Context,
 
 pub const Error = av.Error || Io.Cancelable;
@@ -27,9 +29,22 @@ pub fn init(target: Format) error{OutOfMemory}!Pixel {
 
     return .{
         .target = target,
+        .upright = false,
         // Left uninitialized, the context sets itself up from each frame pair and adapts when they change.
         .sws_context = try av.sws.Context.alloc(),
     };
+}
+
+/// Like `init`, but also turns each frame upright by its `media.Orientation`, as
+/// phones record it; `target` is the size of the upright picture.
+pub fn initUpright(target: Format) error{ OutOfMemory, UnorientablePixelFormat }!Pixel {
+    if (!isOrientable(target.pixel_format)) {
+        return error.UnorientablePixelFormat;
+    }
+
+    var pixel_converter = try init(target);
+    pixel_converter.upright = true;
+    return pixel_converter;
 }
 
 pub fn deinit(self: *Pixel) void {
@@ -52,27 +67,165 @@ pub fn run(self: *Pixel, io: Io, input: *stage.FrameQueue, output: *stage.FrameQ
 
 /// Takes ownership of `frame` and returns it, or the converted frame that replaces it.
 pub fn convert(self: *Pixel, frame: *av.Frame) av.Error!*av.Frame {
-    if (self.matches(frame)) {
-        return frame;
+    const orientation = self.orientationOf(frame);
+    const stored_width, const stored_height = storedSize(self.target, orientation);
+
+    if (orientation.isUpright()) {
+        if (self.matches(frame, stored_width, stored_height)) {
+            return frame;
+        }
+        defer stage.free(frame);
+
+        return self.scale(frame, stored_width, stored_height);
     }
     defer stage.free(frame);
 
-    const converted = try stage.allocFrame();
-    errdefer stage.free(converted);
+    if (self.matches(frame, stored_width, stored_height)) {
+        return turnUpright(frame, orientation);
+    }
 
-    try converted.copy_props(frame);
-    converted.width = @intCast(self.target.width);
-    converted.height = @intCast(self.target.height);
-    converted.format = .{ .pixel = self.target.pixel_format };
-    try self.sws_context.scale_frame(converted, frame);
+    const scaled = try self.scale(frame, stored_width, stored_height);
+    defer stage.free(scaled);
 
-    return converted;
+    return turnUpright(scaled, orientation);
 }
 
-fn matches(self: *const Pixel, frame: *const av.Frame) bool {
-    return frame.width == self.target.width and
-        frame.height == self.target.height and
+fn orientationOf(self: *const Pixel, frame: *const av.Frame) media.Orientation {
+    if (!self.upright) {
+        return .upright;
+    }
+
+    return .ofFrame(frame);
+}
+
+/// The size to scale to before turning, so the turned picture has the target size.
+fn storedSize(target: Format, orientation: media.Orientation) struct { u32, u32 } {
+    if (orientation.swapsDimensions()) {
+        return .{ target.height, target.width };
+    }
+
+    return .{ target.width, target.height };
+}
+
+fn matches(self: *const Pixel, frame: *const av.Frame, width: u32, height: u32) bool {
+    return frame.width == width and
+        frame.height == height and
         frame.format.pixel == self.target.pixel_format;
+}
+
+fn scale(self: *Pixel, frame: *const av.Frame, width: u32, height: u32) av.Error!*av.Frame {
+    const scaled = try stage.allocFrame();
+    errdefer stage.free(scaled);
+
+    try scaled.copy_props(frame);
+    scaled.width = @intCast(width);
+    scaled.height = @intCast(height);
+    scaled.format = .{ .pixel = self.target.pixel_format };
+    try self.sws_context.scale_frame(scaled, frame);
+
+    return scaled;
+}
+
+/// Formats whose planes each hold whole bytes per pixel, so turning one moves bytes
+/// around, and whose chroma is subsampled alike both ways, so a quarter turn keeps it.
+fn isOrientable(pixel_format: av.PixelFormat) bool {
+    const descriptor = av.PixFmtDescriptor.get(pixel_format) orelse return false;
+    const unorientable = av.PixFmtDescriptor.FLAG_BITSTREAM | av.PixFmtDescriptor.FLAG_HWACCEL |
+        av.PixFmtDescriptor.FLAG_PAL | av.PixFmtDescriptor.FLAG_BAYER;
+
+    return descriptor.flags & unorientable == 0 and
+        descriptor.log2_chroma_w == descriptor.log2_chroma_h;
+}
+
+/// A new frame holding `stored` turned by `orientation`, without the display matrix
+/// that asked for it.
+fn turnUpright(stored: *const av.Frame, orientation: media.Orientation) av.Error!*av.Frame {
+    const pixel_format = stored.format.pixel;
+    const descriptor = av.PixFmtDescriptor.get(pixel_format) orelse unreachable;
+    std.debug.assert(isOrientable(pixel_format));
+
+    const turned = try stage.allocFrame();
+    errdefer stage.free(turned);
+
+    try turned.copy_props(stored);
+    av.av_frame_remove_side_data(turned, .DISPLAYMATRIX);
+    turned.format = .{ .pixel = pixel_format };
+    turned.width = stored.width;
+    turned.height = stored.height;
+    if (orientation.swapsDimensions()) {
+        turned.width = stored.height;
+        turned.height = stored.width;
+    }
+    try turned.get_buffer(0);
+
+    for (0..planeCount(descriptor)) |plane_index| {
+        const plane_width, const plane_height = planeSize(descriptor, plane_index, stored);
+        turnPlane(.{
+            .source = stored.data[plane_index],
+            .source_stride = @intCast(stored.linesize[plane_index]),
+            .destination = turned.data[plane_index],
+            .destination_stride = @intCast(turned.linesize[plane_index]),
+            .width = plane_width,
+            .height = plane_height,
+            .bytes_per_pixel = bytesPerPixel(descriptor, plane_index),
+        }, orientation);
+    }
+
+    return turned;
+}
+
+fn planeCount(descriptor: *const av.PixFmtDescriptor) usize {
+    var count: usize = 0;
+    for (descriptor.comp[0..descriptor.nb_components]) |component| {
+        count = @max(count, @as(usize, @intCast(component.plane)) + 1);
+    }
+    return count;
+}
+
+/// Chroma planes are 1 and 2; luma and alpha keep the picture's size.
+fn planeSize(descriptor: *const av.PixFmtDescriptor, plane_index: usize, frame: *const av.Frame) struct { usize, usize } {
+    const width: usize = @intCast(frame.width);
+    const height: usize = @intCast(frame.height);
+    if (plane_index != 1 and plane_index != 2) {
+        return .{ width, height };
+    }
+
+    return .{
+        std.math.divCeil(usize, width, @as(usize, 1) << @intCast(descriptor.log2_chroma_w)) catch unreachable,
+        std.math.divCeil(usize, height, @as(usize, 1) << @intCast(descriptor.log2_chroma_h)) catch unreachable,
+    };
+}
+
+fn bytesPerPixel(descriptor: *const av.PixFmtDescriptor, plane_index: usize) usize {
+    var step: usize = 0;
+    for (descriptor.comp[0..descriptor.nb_components]) |component| {
+        if (component.plane == plane_index) {
+            step = @max(step, @as(usize, @intCast(component.step)));
+        }
+    }
+    std.debug.assert(step > 0);
+    return step;
+}
+
+const Plane = struct {
+    source: [*]const u8,
+    source_stride: usize,
+    destination: [*]u8,
+    destination_stride: usize,
+    width: usize,
+    height: usize,
+    bytes_per_pixel: usize,
+};
+
+fn turnPlane(plane: Plane, orientation: media.Orientation) void {
+    for (0..plane.height) |y| {
+        const source_row = plane.source + y * plane.source_stride;
+        for (0..plane.width) |x| {
+            const destination_x, const destination_y = orientation.destination(x, y, plane.width, plane.height);
+            const destination_pixel = plane.destination + destination_y * plane.destination_stride + destination_x * plane.bytes_per_pixel;
+            @memcpy(destination_pixel[0..plane.bytes_per_pixel], source_row[x * plane.bytes_per_pixel ..][0..plane.bytes_per_pixel]);
+        }
+    }
 }
 
 test "frames already in the target format pass through" {
@@ -102,4 +255,9 @@ test "converts pixel format and size, keeping timestamps" {
     try testing.expectEqual(av.PixelFormat.YUV420P, converted.format.pixel);
     try testing.expectEqual(42, converted.pts);
     try testing.expectEqual(av.Rational{ .num = 1, .den = 1000 }, converted.time_base);
+}
+
+test "upright conversion rejects formats that cannot turn" {
+    try testing.expectError(error.UnorientablePixelFormat, Pixel.initUpright(.{ .width = 4, .height = 4, .pixel_format = .YUV422P }));
+    try testing.expectError(error.UnorientablePixelFormat, Pixel.initUpright(.{ .width = 4, .height = 4, .pixel_format = .PAL8 }));
 }

@@ -3506,6 +3506,43 @@ pub const RcOverride = extern struct {
     quality_factor: f32,
 };
 
+pub const ComponentDescriptor = extern struct {
+    plane: c_int,
+    step: c_int,
+    offset: c_int,
+    shift: c_int,
+    depth: c_int,
+};
+
+pub const PixFmtDescriptor = extern struct {
+    name: [*:0]const u8,
+    nb_components: u8,
+    log2_chroma_w: u8,
+    log2_chroma_h: u8,
+    flags: u64,
+    comp: [4]ComponentDescriptor,
+    alias: ?[*:0]const u8,
+
+    pub const FLAG_BE: u64 = 1 << 0;
+    pub const FLAG_PAL: u64 = 1 << 1;
+    pub const FLAG_BITSTREAM: u64 = 1 << 2;
+    pub const FLAG_HWACCEL: u64 = 1 << 3;
+    pub const FLAG_PLANAR: u64 = 1 << 4;
+    pub const FLAG_RGB: u64 = 1 << 5;
+    pub const FLAG_ALPHA: u64 = 1 << 7;
+    pub const FLAG_BAYER: u64 = 1 << 8;
+    pub const FLAG_FLOAT: u64 = 1 << 9;
+    pub const FLAG_XYZ: u64 = 1 << 10;
+
+    pub fn get(pixel_format: PixelFormat) ?*const PixFmtDescriptor {
+        return av_pix_fmt_desc_get(pixel_format);
+    }
+};
+
+pub extern fn av_pix_fmt_desc_get(pix_fmt: PixelFormat) ?*const PixFmtDescriptor;
+pub extern fn av_frame_get_side_data(frame: *const Frame, @"type": FrameSideDataType) ?*FrameSideData;
+pub extern fn av_frame_remove_side_data(frame: *Frame, @"type": FrameSideDataType) void;
+
 pub const HWDeviceType = enum(c_uint) {
     NONE = 0,
     VDPAU = 1,

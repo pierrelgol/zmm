@@ -34,6 +34,8 @@ const checked_structs = [_]Pair{
     .{ .zig = av.Codec.Context, .c = c.AVCodecContext },
     .{ .zig = av.Frame, .c = c.AVFrame },
     .{ .zig = av.FrameSideData, .c = c.AVFrameSideData },
+    .{ .zig = av.PixFmtDescriptor, .c = c.AVPixFmtDescriptor },
+    .{ .zig = av.ComponentDescriptor, .c = c.AVComponentDescriptor },
     .{ .zig = av.RcOverride, .c = c.RcOverride },
     .{ .zig = av.ComplexFloat, .c = c.AVComplexFloat },
     .{ .zig = av.StreamGroup, .c = c.AVStreamGroup },

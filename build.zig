@@ -94,6 +94,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{
             .{ .name = "conformance", .module = conformance_mod },
+            .{ .name = "av", .module = av_mod },
+            .{ .name = "media", .module = media_mod },
+            .{ .name = "converter", .module = converter_mod },
             .{ .name = "image", .module = image_mod },
             .{ .name = "video", .module = video_mod },
             .{ .name = "audio", .module = audio_mod },
