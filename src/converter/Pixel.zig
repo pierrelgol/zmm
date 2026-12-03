@@ -68,7 +68,7 @@ pub fn run(self: *Pixel, io: Io, input: *stage.FrameQueue, output: *stage.FrameQ
 /// Takes ownership of `frame` and returns it, or the converted frame that replaces it.
 pub fn convert(self: *Pixel, frame: *av.Frame) av.Error!*av.Frame {
     const orientation = self.orientationOf(frame);
-    const stored_width, const stored_height = storedSize(self.target, orientation);
+    const stored_width, const stored_height = orientation.turnedSize(self.target.width, self.target.height);
 
     if (orientation.isUpright()) {
         if (self.matches(frame, stored_width, stored_height)) {
@@ -96,15 +96,6 @@ fn orientationOf(self: *const Pixel, frame: *const av.Frame) media.Orientation {
     }
 
     return .ofFrame(frame);
-}
-
-/// The size to scale to before turning, so the turned picture has the target size.
-fn storedSize(target: Format, orientation: media.Orientation) struct { u32, u32 } {
-    if (orientation.swapsDimensions()) {
-        return .{ target.height, target.width };
-    }
-
-    return .{ target.width, target.height };
 }
 
 fn matches(self: *const Pixel, frame: *const av.Frame, width: u32, height: u32) bool {
@@ -150,12 +141,9 @@ fn turnUpright(stored: *const av.Frame, orientation: media.Orientation) av.Error
     try turned.copy_props(stored);
     av.av_frame_remove_side_data(turned, .DISPLAYMATRIX);
     turned.format = .{ .pixel = pixel_format };
-    turned.width = stored.width;
-    turned.height = stored.height;
-    if (orientation.swapsDimensions()) {
-        turned.width = stored.height;
-        turned.height = stored.width;
-    }
+    const turned_width, const turned_height = orientation.turnedSize(@intCast(stored.width), @intCast(stored.height));
+    turned.width = @intCast(turned_width);
+    turned.height = @intCast(turned_height);
     try turned.get_buffer(0);
 
     for (0..planeCount(descriptor)) |plane_index| {

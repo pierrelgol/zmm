@@ -122,32 +122,37 @@ pub fn run(self: *Demuxer, io: Io, outputs: []const ?*stage.PacketQueue) Error!v
         }
     }
 
-    while (true) {
-        const packet = try stage.allocPacket();
-
-        self.format_context.read_frame(packet) catch |err| {
-            stage.free(packet);
-            switch (err) {
-                error.EndOfFile => {
-                    return;
-                },
-                else => {
-                    return err;
-                },
-            }
-        };
-
-        const stream_index: usize = @intCast(packet.stream_index);
-        const output = outputFor(outputs, stream_index) orelse {
+    while (try self.readPacket()) |packet| {
+        const output = outputFor(outputs, @intCast(packet.stream_index)) orelse {
             stage.free(packet);
             continue;
         };
 
-        packet.time_base = self.format_context.streams[stream_index].time_base;
         if (!try stage.send(io, output, packet)) {
             return;
         }
     }
+}
+
+/// The next packet of any stream, in that stream's time base; null at the end.
+/// The caller frees it with `stage.free`.
+pub fn readPacket(self: *Demuxer) av.Error!?*av.Packet {
+    const packet = try stage.allocPacket();
+
+    self.format_context.read_frame(packet) catch |err| {
+        stage.free(packet);
+        switch (err) {
+            error.EndOfFile => {
+                return null;
+            },
+            else => {
+                return err;
+            },
+        }
+    };
+
+    packet.time_base = self.format_context.streams[@intCast(packet.stream_index)].time_base;
+    return packet;
 }
 
 fn outputFor(outputs: []const ?*stage.PacketQueue, stream_index: usize) ?*stage.PacketQueue {

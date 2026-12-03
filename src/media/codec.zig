@@ -98,7 +98,8 @@ pub fn decode(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, 
     }
 }
 
-fn sendPacket(codec_context: *av.Codec.Context, maybe_packet: ?*av.Packet) av.Error!void {
+/// Sends `maybe_packet` to the decoder and frees it; null flushes the frames it still holds.
+pub fn sendPacket(codec_context: *av.Codec.Context, maybe_packet: ?*av.Packet) av.Error!void {
     defer {
         if (maybe_packet) |packet| {
             free(packet);
@@ -109,28 +110,37 @@ fn sendPacket(codec_context: *av.Codec.Context, maybe_packet: ?*av.Packet) av.Er
 }
 
 fn sendDecodedFrames(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, output: *FrameQueue) Error!bool {
-    while (true) {
-        const frame = try allocFrame();
-
-        codec_context.receive_frame(frame) catch |err| {
-            free(frame);
-            switch (err) {
-                error.WouldBlock, error.EndOfFile => {
-                    return true;
-                },
-                else => {
-                    return err;
-                },
-            }
-        };
-
-        const memory_frame = try toMemory(frame);
-        memory_frame.pts = memory_frame.best_effort_timestamp;
-        memory_frame.time_base = time_base;
-        if (!try send(io, output, memory_frame)) {
+    while (try receiveFrame(codec_context, time_base)) |frame| {
+        if (!try send(io, output, frame)) {
             return false;
         }
     }
+
+    return true;
+}
+
+/// The next frame the decoder has ready, in memory and stamped with its pts in
+/// `time_base`; null when it needs more packets or has none left after a flush.
+/// The caller frees it with `stage.free`.
+pub fn receiveFrame(codec_context: *av.Codec.Context, time_base: av.Rational) av.Error!?*av.Frame {
+    const frame = try allocFrame();
+
+    codec_context.receive_frame(frame) catch |err| {
+        free(frame);
+        switch (err) {
+            error.WouldBlock, error.EndOfFile => {
+                return null;
+            },
+            else => {
+                return err;
+            },
+        }
+    };
+
+    const memory_frame = try toMemory(frame);
+    memory_frame.pts = memory_frame.best_effort_timestamp;
+    memory_frame.time_base = time_base;
+    return memory_frame;
 }
 
 /// Copies a frame decoded on a hardware device to memory, so later stages need not know

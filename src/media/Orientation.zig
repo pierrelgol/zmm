@@ -54,6 +54,16 @@ pub fn swapsDimensions(self: Orientation) bool {
     return self.quarter_turns_clockwise % 2 == 1;
 }
 
+/// The size of a `width` x `height` picture once turned, which is also the size to
+/// store for it to come out `width` x `height` upright: a quarter turn swaps both ways.
+pub fn turnedSize(self: Orientation, width: u32, height: u32) struct { u32, u32 } {
+    if (self.swapsDimensions()) {
+        return .{ height, width };
+    }
+
+    return .{ width, height };
+}
+
 /// Where the pixel at column `x`, row `y` of a `width` x `height` picture lands
 /// once the picture is upright.
 pub fn destination(self: Orientation, x: usize, y: usize, width: usize, height: usize) struct { usize, usize } {

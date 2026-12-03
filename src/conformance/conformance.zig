@@ -73,6 +73,9 @@ test "opus decodes within a float step of ffmpeg on every architecture" {
 test "oriented pictures turn upright as their orientation says" {
     for (conformance.oriented_samples) |sample| {
         const frame = try decodeFirst(sample);
+        const turned_width, const turned_height = media.Orientation.ofFrame(frame).turnedSize(@intCast(frame.width), @intCast(frame.height));
+        try testing.expectEqual(sample.upright_width, turned_width);
+        try testing.expectEqual(sample.upright_height, turned_height);
 
         var pixel_converter: converter.Pixel = try .initUpright(.{
             .width = sample.upright_width,
@@ -103,7 +106,7 @@ test "oriented pictures turn upright as their orientation says" {
 fn decodeFirst(sample: conformance.OrientedSample) !*av.Frame {
     return switch (sample.media_type) {
         .video => video.testing.decoding.first(sample.bytes),
-        .image => image.testing.decoding.first(sample.bytes),
+        .image => image.Decoder.decodeFirst(sample.bytes),
     };
 }
 
