@@ -388,6 +388,7 @@ pub fn wrap(averror: c_int) Error!c_uint {
         -@as(c_int, @backingInt(E.PERM)) => return error.PermissionDenied,
         -@as(c_int, @backingInt(E.AGAIN)) => return error.WouldBlock,
         -@as(c_int, @backingInt(E.RANGE)) => return error.OutOfRange,
+        -@as(c_int, @backingInt(E.NOSYS)) => return error.NotSupported,
 
         @backingInt(ERROR.BSF_NOT_FOUND) => return error.BsfNotFound,
         @backingInt(ERROR.BUG) => return error.FFmpegBug,
@@ -429,6 +430,9 @@ pub const Error = error{
     OutOfMemory,
     PermissionDenied,
     OutOfRange,
+    /// The platform cannot do what the call needs, as a hardware decoder given a
+    /// stream its hardware does not decode.
+    NotSupported,
 
     /// Bitstream filter not found
     BsfNotFound,
@@ -3244,6 +3248,19 @@ pub const Codec = extern struct {
         return many_values[0..@intCast(value_count)];
     }
 
+    /// The ways the codec can use hardware; null past the last one.
+    pub fn hw_config(codec: *const Codec, index: usize) ?*const HWConfig {
+        return avcodec_get_hw_config(codec, @intCast(index));
+    }
+
+    pub const HWConfig = extern struct {
+        pix_fmt: PixelFormat,
+        methods: c_int,
+        device_type: HWDeviceType,
+
+        pub const METHOD_HW_DEVICE_CTX: c_int = 0x01;
+    };
+
     /// Iterate over all registered codecs.
     pub const Iterator = opaque {};
     pub const iterate = av_codec_iterate;
@@ -3570,6 +3587,7 @@ pub const HWDeviceType = enum(c_uint) {
     }
 };
 
+pub extern fn avcodec_get_hw_config(codec: *const Codec, index: c_int) ?*const Codec.HWConfig;
 pub extern fn av_hwdevice_ctx_create(device_ctx: *?*BufferRef, @"type": HWDeviceType, device: ?[*:0]const u8, opts: ?*anyopaque, flags: c_int) c_int;
 pub extern fn av_buffer_ref(buf: *const BufferRef) ?*BufferRef;
 pub extern fn av_buffer_unref(buf: *?*BufferRef) void;

@@ -17,8 +17,9 @@ const Decoder = @This();
 options: Options,
 codec_context: *av.Codec.Context,
 frame_location: media.codec.FrameLocation,
+maybe_cpu_fallback: ?media.codec.CpuFallback,
 
-pub const Error = media.codec.Error;
+pub const Error = media.codec.DecodeError;
 
 pub const InitError = media.codec.OpenDecoderError;
 
@@ -35,6 +36,7 @@ pub fn init(options: Options) InitError!Decoder {
         .options = options,
         .codec_context = try media.codec.openDecoder(options.stream, .VIDEO, options.threading, null),
         .frame_location = .memory,
+        .maybe_cpu_fallback = null,
     };
 }
 
@@ -44,8 +46,9 @@ pub fn init(options: Options) InitError!Decoder {
 pub fn initOnDevice(options: Options, device: *const media.HardwareDevice, frame_location: media.codec.FrameLocation) InitError!Decoder {
     return .{
         .options = options,
-        .codec_context = try media.codec.openDecoder(options.stream, .VIDEO, options.threading, device.buffer),
+        .codec_context = try media.codec.openDecoder(options.stream, .VIDEO, options.threading, device),
         .frame_location = frame_location,
+        .maybe_cpu_fallback = .{ .stream = options.stream, .threading = options.threading },
     };
 }
 
@@ -65,7 +68,7 @@ pub fn deinit(self: *Decoder) void {
 /// Decodes the packets of `input` into frames sent to `output`, with `pts` in the
 /// stream's time base. Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
-    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, self.frame_location, input, output);
+    return media.codec.decode(io, &self.codec_context, self.maybe_cpu_fallback, self.options.stream.time_base, self.frame_location, input, output);
 }
 
 test "accelerated decoding gives the reference picture in the hardware's format" {
@@ -147,10 +150,31 @@ test "frames left on the device stay there, all at once, and copy back to the me
 }
 
 test "a stream the device cannot decode falls back to the cpu, in memory" {
+    // The zig build's ffmpeg has no dav1d to fall back to.
     const decoder = try av.Codec.find_decoder(.AV1);
     if (!std.mem.eql(u8, std.mem.span(decoder.name), "libdav1d")) {
         return error.SkipZigTest;
     }
+    var device = media.HardwareDevice.initPlatform() orelse return error.SkipZigTest;
+    defer device.deinit();
+
+    var frames: std.ArrayList(*av.Frame) = .empty;
+    defer freeAll(&frames);
+    try decodeAll(conformance.sample_av1_444_mp4, &device, .device, &frames);
+
+    var hash_buffer: [64 * 1024]u8 = undefined;
+    var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+    for (frames.items) |frame| {
+        try testing.expectEqual(null, frame.hw_frames_ctx);
+        try raw.writeFrame(&hashing.writer, frame);
+    }
+    try hashing.writer.flush();
+
+    const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+    try testing.expectEqualStrings(conformance.sample_av1_444_sha256, &digest);
+}
+
+test "av1 decodes on a device that decodes it, to dav1d's pictures" {
     var device = media.HardwareDevice.initPlatform() orelse return error.SkipZigTest;
     defer device.deinit();
 
@@ -159,11 +183,26 @@ test "a stream the device cannot decode falls back to the cpu, in memory" {
     defer freeAll(&frames);
     try decodeAll(sample.bytes, &device, .device, &frames);
 
+    // Hardware without AV1, as Apple M1 and M2 or NVIDIA before the RTX 30 series, takes
+    // the fallback the test above checks.
+    if (frames.items.len == 0 or frames.items[0].hw_frames_ctx == null) {
+        return error.SkipZigTest;
+    }
+
+    var pixel_converter: converter.Pixel = try .init(.{ .width = 320, .height = 240, .pixel_format = .YUV420P });
+    defer pixel_converter.deinit();
+
     var hash_buffer: [64 * 1024]u8 = undefined;
     var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
-    for (frames.items) |frame| {
-        try testing.expectEqual(null, frame.hw_frames_ctx);
-        try raw.writeFrame(&hashing.writer, frame);
+    while (frames.items.len > 0) {
+        const device_frame = frames.orderedRemove(0);
+        try testing.expect(device_frame.hw_frames_ctx != null);
+
+        // AV1 decoding is exact, and NV12 to YUV420P only moves samples, so the
+        // hardware's pictures hash as dav1d's do.
+        const planar = try pixel_converter.convert(device_frame);
+        defer stage.free(planar);
+        try raw.writeFrame(&hashing.writer, planar);
     }
     try hashing.writer.flush();
 

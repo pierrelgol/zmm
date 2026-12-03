@@ -19,7 +19,7 @@ const Decoder = @This();
 options: Options,
 codec_context: *av.Codec.Context,
 
-pub const Error = media.codec.Error;
+pub const Error = media.codec.DecodeError;
 
 pub const InitError = media.codec.OpenDecoderError;
 
@@ -84,7 +84,7 @@ pub fn decodeInto(bytes: []const u8, target: converter.Sample.Format, output: *I
 /// Decodes the packets of `input` into frames sent to `output`, with `pts` in the
 /// stream's time base. Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
-    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, .memory, input, output);
+    return media.codec.decode(io, &self.codec_context, null, self.options.stream.time_base, .memory, input, output);
 }
 
 test "decodes a wav to 16 kHz mono f32 as ffmpeg resamples it" {

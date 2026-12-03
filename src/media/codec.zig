@@ -5,6 +5,7 @@ const std = @import("std");
 const Io = std.Io;
 const av = @import("av");
 
+const HardwareDevice = @import("HardwareDevice.zig");
 const Option = @import("Option.zig");
 const Stream = @import("Stream.zig");
 const Threading = @import("Threading.zig");
@@ -25,6 +26,8 @@ pub const EncodeError = Error || error{FrameFormatMismatch};
 
 pub const OpenDecoderError = av.Error || error{MediaTypeMismatch};
 
+pub const DecodeError = Error || OpenDecoderError;
+
 /// Pictures larger than this are refused before any of them is allocated, so an upload
 /// of a few bytes cannot claim gigabytes: 8192 x 8192, above a 48 MP phone photo.
 pub const max_pixel_count = 8192 * 8192;
@@ -41,12 +44,12 @@ pub const FrameLocation = enum {
 /// Opens a decoder for `stream`, which must be of `media_type`.
 /// With `maybe_hardware_device`, the decoder holds its own reference to it and decodes on
 /// the device when it supports the stream, otherwise on the CPU.
-pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threading, maybe_hardware_device: ?*av.BufferRef) OpenDecoderError!*av.Codec.Context {
+pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threading, maybe_device: ?*const HardwareDevice) OpenDecoderError!*av.Codec.Context {
     if (stream.media_type != media_type) {
         return error.MediaTypeMismatch;
     }
 
-    const codec = try av.Codec.find_decoder(stream.codec_id);
+    const codec = try findDecoder(stream.codec_id, maybe_device);
 
     const codec_context = try av.Codec.Context.alloc(codec);
     errdefer codec_context.free();
@@ -56,13 +59,39 @@ pub fn openDecoder(stream: Stream, media_type: av.MediaType, threading: Threadin
     }
     codec_context.pkt_timebase = stream.time_base;
     codec_context.max_pixels = max_pixel_count;
-    if (maybe_hardware_device) |hardware_device| {
-        codec_context.hw_device_ctx = av.av_buffer_ref(hardware_device) orelse return error.OutOfMemory;
+    if (maybe_device) |device| {
+        codec_context.hw_device_ctx = av.av_buffer_ref(device.buffer) orelse return error.OutOfMemory;
     }
     threading.apply(codec_context);
 
     try open(codec_context, codec, &.{});
     return codec_context;
+}
+
+/// The decoder that runs on `maybe_device` when one does, as ffmpeg's own AV1 decoder
+/// with dav1d preferred on the CPU; otherwise the codec's preferred decoder.
+fn findDecoder(codec_id: av.Codec.ID, maybe_device: ?*const HardwareDevice) av.Error!*const av.Codec {
+    const device = maybe_device orelse return av.Codec.find_decoder(codec_id);
+
+    var iterator: ?*av.Codec.Iterator = null;
+    while (av.Codec.iterate(&iterator)) |codec| {
+        if (codec.id == codec_id and av.av_codec_is_decoder(codec) != 0 and decodesOn(codec, device.device_type)) {
+            return codec;
+        }
+    }
+
+    return av.Codec.find_decoder(codec_id);
+}
+
+fn decodesOn(codec: *const av.Codec, device_type: av.HWDeviceType) bool {
+    var index: usize = 0;
+    while (codec.hw_config(index)) |config| : (index += 1) {
+        if (config.device_type == device_type and config.methods & av.Codec.HWConfig.METHOD_HW_DEVICE_CTX != 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /// Opens `codec_context`; fails with `error.OptionNotFound` when the codec does not know one of `options`.
@@ -118,7 +147,13 @@ pub fn supportedFormat(comptime Format: type, supported: []const Format, wanted:
 
 /// The whole of a decoder stage: decodes the packets of `input` into frames sent to
 /// `output`, stamped in `time_base`. Returns early when the next stage stops.
-pub fn decode(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, frame_location: FrameLocation, input: *PacketQueue, output: *FrameQueue) Error!void {
+/// What reopens a decoder on the CPU when its device turns out not to decode the stream.
+pub const CpuFallback = struct {
+    stream: Stream,
+    threading: Threading,
+};
+
+pub fn decode(io: Io, codec_context: **av.Codec.Context, maybe_cpu_fallback: ?CpuFallback, time_base: av.Rational, frame_location: FrameLocation, input: *PacketQueue, output: *FrameQueue) DecodeError!void {
     defer output.close(io);
     defer closeInput(io, input);
 
@@ -126,13 +161,37 @@ pub fn decode(io: Io, codec_context: *av.Codec.Context, time_base: av.Rational, 
         const maybe_packet = try receive(*av.Packet, io, input);
 
         // A null packet tells the decoder to flush the frames it still holds.
-        try sendPacket(codec_context, maybe_packet);
+        try sendPacketOrFallBack(codec_context, maybe_cpu_fallback, maybe_packet);
 
-        const next_stage_running = try sendDecodedFrames(io, codec_context, time_base, frame_location, output);
+        const next_stage_running = try sendDecodedFrames(io, codec_context.*, time_base, frame_location, output);
         if (!next_stage_running or maybe_packet == null) {
             return;
         }
     }
+}
+
+/// Like `sendPacket`, but when the device's decoder refuses the stream, as ffmpeg's AV1
+/// decoder does without hardware for its profile, reopens it on the CPU and sends the
+/// packet there. The refusal comes with the first packet of a coded sequence, which
+/// holds the sequence header the new decoder starts from.
+fn sendPacketOrFallBack(codec_context: **av.Codec.Context, maybe_cpu_fallback: ?CpuFallback, maybe_packet: ?*av.Packet) OpenDecoderError!void {
+    defer {
+        if (maybe_packet) |packet| {
+            free(packet);
+        }
+    }
+
+    codec_context.*.send_packet(maybe_packet) catch |err| {
+        const cpu_fallback = maybe_cpu_fallback orelse return err;
+        if (err != error.NotSupported) {
+            return err;
+        }
+
+        const cpu_context = try openDecoder(cpu_fallback.stream, cpu_fallback.stream.media_type, cpu_fallback.threading, null);
+        codec_context.*.free();
+        codec_context.* = cpu_context;
+        try cpu_context.send_packet(maybe_packet);
+    };
 }
 
 /// Sends `maybe_packet` to the decoder and frees it; null flushes the frames it still holds.

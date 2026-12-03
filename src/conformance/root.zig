@@ -117,6 +117,13 @@ pub const sample_wav_16k_mono_f32le = @embedFile("samples/sample_wav_16k_mono.f3
 /// AV1 from SVT-AV1 4.3.0 (`-c:v libsvtav1 -preset 8 -g 5`, 10 frames of 320x240 testsrc2)
 /// in WebM, and remuxed to MP4 with `-c copy`, decoded by `-c:v libdav1d`, which is
 /// integer-exact on every architecture.
+/// AV1 4:4:4 (High profile) from libaom 3 (`aomenc --profile=1 --cpu-used=8`, 5 frames
+/// of 320x240 testsrc2 in yuv444p), remuxed to MP4 with `-c copy`, decoded by
+/// `ffmpeg -c:v libdav1d -i sample_av1_444.mp4 -f rawvideo`. Neither NVDEC nor
+/// VideoToolbox decodes 4:4:4 AV1, so on a device it takes the CPU fallback.
+pub const sample_av1_444_mp4 = @embedFile("samples/sample_av1_444.mp4");
+pub const sample_av1_444_sha256 = "d7b06f2f7d34eecc7d0ec8d99eaea185fbb6f0bfa46eb293c426def0e06b81fe";
+
 pub const av1_samples = [_]Sample{
     .{ .name = "sample_av1.webm", .bytes = @embedFile("samples/sample_av1.webm"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff", .maybe_x86_64_decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff" },
     .{ .name = "sample_av1.mp4", .bytes = @embedFile("samples/sample_av1.mp4"), .media_type = .video, .maybe_frame_limit = null, .decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff", .maybe_x86_64_decoded_sha256 = "f6b8555053dc4090b0874cdff67aa0ed543ab4e4552efb603e5f1b887db0eaff" },

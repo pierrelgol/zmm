@@ -18,7 +18,7 @@ const Decoder = @This();
 options: Options,
 codec_context: *av.Codec.Context,
 
-pub const Error = media.codec.Error;
+pub const Error = media.codec.DecodeError;
 
 pub const InitError = media.codec.OpenDecoderError;
 
@@ -242,7 +242,7 @@ fn ceilShift(value: i64, shift: u3) i64 {
 /// Decodes each image packet of `input` into a frame sent to `output`.
 /// Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
-    return media.codec.decode(io, self.codec_context, self.options.stream.time_base, .memory, input, output);
+    return media.codec.decode(io, &self.codec_context, null, self.options.stream.time_base, .memory, input, output);
 }
 
 test "decodes a png to its size and pixel format" {

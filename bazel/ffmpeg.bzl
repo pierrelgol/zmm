@@ -34,9 +34,10 @@ FFMPEG_COMPONENTS = [
     "pcm_alaw_decoder",
     "pcm_s16be_decoder",
     "mpeg4_decoder",
-    # AV1 on the CPU through dav1d. Not av1_decoder: it only decodes through a hwaccel,
-    # and as the alphabetically first AV1 decoder it would shadow dav1d.
+    # AV1 on the CPU through dav1d, and on a device through av1_decoder, which only
+    # decodes through a hwaccel; //bazel:ffmpeg_av1_after_dav1d.patch keeps dav1d first.
     "libdav1d_decoder",
+    "av1_decoder",
     "aac_encoder",
     "flac_encoder",
     "png_encoder",
@@ -108,6 +109,8 @@ FFMPEG_COMPONENTS = [
 # nor openh264 (not in the registry) ships with zmm. Decoding uses the same hardware
 # when there is one and falls back to the CPU decoders above.
 _HARDWARE_COMPONENTS = {
+    "av1_nvdec_hwaccel": "@platforms//os:linux",
+    "av1_videotoolbox_hwaccel": "@platforms//os:macos",
     "h264_nvdec_hwaccel": "@platforms//os:linux",
     "h264_nvenc_encoder": "@platforms//os:linux",
     "h264_videotoolbox_encoder": "@platforms//os:macos",

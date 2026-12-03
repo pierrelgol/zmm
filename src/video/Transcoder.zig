@@ -51,7 +51,7 @@ pub const InitError = av.Error || error{
     FrameRateUnknown,
 };
 
-pub const Error = Encoder.Error || Io.ConcurrentError || error{WriteFailed};
+pub const Error = Encoder.Error || Decoder.Error || Io.ConcurrentError || error{WriteFailed};
 
 /// Sets up every stage and writes the container header to `output`. `demuxer` and
 /// `output` must outlive the transcoder.

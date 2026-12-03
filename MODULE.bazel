@@ -87,6 +87,9 @@ single_version_override(
         # for the *_nvdec_hwaccel flags. They rely on an NVENC encoder being enabled too,
         # which pulls in hwcontext_cuda.c and ffnvcodec.
         "//bazel:ffmpeg_nvdec.patch",
+        # The registry lists codecs alphabetically; this puts the native AV1 decoder last,
+        # as upstream does, so dav1d stays the default and it only runs on a device.
+        "//bazel:ffmpeg_av1_after_dav1d.patch",
     ],
 )
 

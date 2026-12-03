@@ -7,8 +7,8 @@ zig multi media library
 components listed in `bazel/ffmpeg.bzl`: no protocols, and H.264 encoding only
 through the platform's hardware encoder: VideoToolbox on macOS, NVENC on Linux
 (loads `libcuda` at runtime). Neither x264 nor openh264 ships. `video.Decoder.initAccelerated`, which the
-Transcoder uses, decodes H.264, HEVC and VP9 on the same hardware and falls back to
-the CPU. Intel and AMD (VA-API, QSV, AMF) are not wired yet.
+Transcoder uses, decodes H.264, HEVC, VP9 and AV1 on the same hardware and falls back to
+the CPU, dav1d for AV1. Intel and AMD (VA-API, QSV, AMF) are not wired yet.
 
 A module that depends on zmm needs, in its own `MODULE.bazel` and `.bazelrc`:
 
@@ -22,6 +22,7 @@ A module that depends on zmm needs, in its own `MODULE.bazel` and `.bazelrc`:
       patches = [
           "//:ffmpeg_mp3dec_unseekable_size.patch",
           "//:ffmpeg_nvdec.patch",
+          "//:ffmpeg_av1_after_dav1d.patch",
       ],
   )
   ```
@@ -63,11 +64,12 @@ Uploads are bytes in memory; each call below reads them in place.
 - Video out: `video.Encoder.encodeAll` the same way, RGB or YUV frames read in place,
   to H.264 on the platform's hardware encoder.
 
-AV1 decodes on the CPU through dav1d even with a device: ffmpeg's own AV1 decoder
-only works through a hwaccel and fails at the first frame where there is none, so it
-could not fall back.
+AV1 decodes on a device through ffmpeg's own decoder, which only works through a
+hwaccel; where the hardware refuses the stream (no AV1, as Apple M1 and M2, or a
+profile such as 4:4:4) the decoder reopens on the CPU with dav1d at the first packet.
 
 `zig build` still links the `../ffmpeg` fork (FFmpeg 8.1.3) through the fork's
 own bindings; `src/av` follows the 9.0.1 that Bazel builds, and
 `//src/av:layout_test` checks it against the translated headers. The fork has
-no dav1d or libopus, so the AV1 and libopus tests run under Bazel only.
+no dav1d or libopus, so AV1 decodes there only on VideoToolbox, and the libopus tests
+run under Bazel only.
