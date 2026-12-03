@@ -1,0 +1,47 @@
+//! Decodes every sample and compares with the reference ffmpeg's decode.
+
+const std = @import("std");
+const Io = std.Io;
+const testing = std.testing;
+const conformance = @import("root.zig");
+
+const audio = @import("audio");
+const image = @import("image");
+const video = @import("video");
+
+test "every sample decodes to the samples ffmpeg produces" {
+    var failure_count: usize = 0;
+
+    for (conformance.samples) |sample| {
+        var hash_buffer: [64 * 1024]u8 = undefined;
+        var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+
+        decodeInto(sample, &hashing.writer) catch |err| {
+            std.debug.print("{s}: {t}\n", .{ sample.name, err });
+            failure_count += 1;
+            continue;
+        };
+
+        const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+        if (!std.mem.eql(u8, sample.decoded_sha256, &digest)) {
+            std.debug.print("{s}: decoded to {s}, ffmpeg to {s}\n", .{ sample.name, &digest, sample.decoded_sha256 });
+            failure_count += 1;
+        }
+    }
+
+    try testing.expectEqual(0, failure_count);
+}
+
+fn decodeInto(sample: conformance.Sample, output: *Io.Writer) !void {
+    switch (sample.media_type) {
+        .video => {
+            try video.testing.decoding.into(sample.bytes, .default, sample.maybe_frame_limit, output);
+        },
+        .audio => {
+            try audio.testing.decoding.into(sample.bytes, .default, sample.maybe_frame_limit, output);
+        },
+        .image => {
+            try image.testing.decoding.into(sample.bytes, .default, sample.maybe_frame_limit, output);
+        },
+    }
+}

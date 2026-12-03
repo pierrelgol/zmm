@@ -1,0 +1,16 @@
+.{
+    .name = .zmm,
+    .version = "0.0.0",
+    .fingerprint = 0x45773c9bc8da7444,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .ffmpeg = .{
+            .path = "../ffmpeg",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}
