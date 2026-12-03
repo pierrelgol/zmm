@@ -84,16 +84,24 @@ test "each resize filter scales as ffmpeg's scale filter does" {
 }
 
 test "opus decodes within a float step of ffmpeg on every architecture" {
+    try expectDecodedHeadWithin(conformance.sample4_opus, conformance.opus_head_f32le, conformance.opus_tolerance);
+}
+
+test "mp3 decodes within a few float steps of ffmpeg on every architecture" {
+    try expectDecodedHeadWithin(conformance.sample_mp3, conformance.mp3_head_f32le, conformance.mp3_tolerance);
+}
+
+fn expectDecodedHeadWithin(bytes: []const u8, reference_head_f32le: []const u8, tolerance: f32) !void {
     var decoded: Io.Writer.Allocating = .init(testing.allocator);
     defer decoded.deinit();
 
-    try audio.testing.decoding.into(conformance.sample4_opus, .default, null, &decoded.writer);
-    try testing.expect(decoded.written().len >= conformance.opus_head_f32le.len);
+    try audio.testing.decoding.into(bytes, .default, null, &decoded.writer);
+    try testing.expect(decoded.written().len >= reference_head_f32le.len);
 
-    const reference_samples = std.mem.bytesAsSlice(f32, conformance.opus_head_f32le);
-    const decoded_samples = std.mem.bytesAsSlice(f32, decoded.written()[0..conformance.opus_head_f32le.len]);
+    const reference_samples = std.mem.bytesAsSlice(f32, reference_head_f32le);
+    const decoded_samples = std.mem.bytesAsSlice(f32, decoded.written()[0..reference_head_f32le.len]);
     for (reference_samples, decoded_samples) |reference_sample, decoded_sample| {
-        try testing.expectApproxEqAbs(reference_sample, decoded_sample, conformance.opus_tolerance);
+        try testing.expectApproxEqAbs(reference_sample, decoded_sample, tolerance);
     }
 }
 

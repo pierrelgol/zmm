@@ -48,8 +48,8 @@ pub const Sample = struct {
     decoded_sha256: *const [64]u8,
     /// The same decode on x86_64, where FFmpeg's SIMD rounds float audio and the JPEG IDCT
     /// differently: the registry ffmpeg 9.0.1 CLI built by Bazel on Linux, same commands.
-    /// Null when only `opus_head_f32le`'s tolerance holds there, as it also does in
-    /// Debug builds, whose unoptimized float code rounds opus by a float step.
+    /// Null when only a tolerance holds there (`opus_head_f32le`, `mp3_head_f32le`), as it
+    /// also does in Debug builds, whose unoptimized float code rounds opus by a float step.
     maybe_x86_64_decoded_sha256: ?*const [64]u8,
 
     pub fn maybeExpectedSha256(sample: Sample) ?*const [64]u8 {
@@ -86,6 +86,7 @@ pub const sample_grid_rotated_heic = @embedFile("samples/sample_grid_rotated.hei
 /// converted to RGB24. Without the cap it decodes.
 pub const over_cap_png = @embedFile("samples/sample_8200x8200_1bit.png");
 pub const sample4_opus = @embedFile("samples/sample4.opus");
+pub const sample_mp3 = @embedFile("samples/sample.mp3");
 
 /// The first MiB of Homebrew ffmpeg 9.0.2's `ffmpeg -i sample4.opus -f f32le -`.
 pub const opus_head_f32le = @embedFile("samples/sample4_opus_head.f32");
@@ -93,6 +94,13 @@ pub const opus_head_f32le = @embedFile("samples/sample4_opus_head.f32");
 /// Zig's compiler_rt defines cos, exp and log, and they win over glibc's in every Zig-linked
 /// Linux binary, so opus moves by up to one float step there (1.19e-7 measured).
 pub const opus_tolerance: f32 = 2.0e-7;
+
+/// The first MiB of Homebrew ffmpeg 9.0.2's `ffmpeg -i sample.mp3 -f f32le -`.
+pub const mp3_head_f32le = @embedFile("samples/sample_mp3_head.f32");
+
+/// The zig build's ffmpeg 8.1.3 on x86_64 rounds mp3 with other SIMD than the registry
+/// build: up to 7.45e-7 from the reference over the whole file (measured).
+pub const mp3_tolerance: f32 = 1.0e-6;
 pub const sample_ppm = @embedFile("samples/sample.ppm");
 
 /// sample.png scaled to 224x224 RGB24 by Homebrew ffmpeg 9.0.2:
@@ -141,7 +149,7 @@ pub const samples = [_]Sample{
     .{ .name = "sample.jpeg", .bytes = @embedFile("samples/sample.jpeg"), .media_type = .image, .maybe_frame_limit = null, .decoded_sha256 = "1cc6a121fed527e1b5a0e19b92463d0c622a3314a98c20fa4e2f4422d98e48d3", .maybe_x86_64_decoded_sha256 = "bc5fa526ce6ac69745ff73f4b873833e97c2f2a513650663f5b014f7517feb01" },
     .{ .name = "sample.png", .bytes = sample_png, .media_type = .image, .maybe_frame_limit = null, .decoded_sha256 = "53ded223ad64c09d3077897db5b2a5f35fd1217ea691d779c450818007feb9fb", .maybe_x86_64_decoded_sha256 = "53ded223ad64c09d3077897db5b2a5f35fd1217ea691d779c450818007feb9fb" },
     .{ .name = "sample.ppm", .bytes = sample_ppm, .media_type = .image, .maybe_frame_limit = null, .decoded_sha256 = "0b5aa4c99c127d91bcad27ccf53f9ed3d8c71384faaf09f5aa3aa285189ee0bf", .maybe_x86_64_decoded_sha256 = "0b5aa4c99c127d91bcad27ccf53f9ed3d8c71384faaf09f5aa3aa285189ee0bf" },
-    .{ .name = "sample.mp3", .bytes = @embedFile("samples/sample.mp3"), .media_type = .audio, .maybe_frame_limit = null, .decoded_sha256 = "effdb6ea3be3596636c5e0f16d6f7e59209a8a73984edc437e025dad11413f94", .maybe_x86_64_decoded_sha256 = "3729dac0d94c1044cb273ee0d8d2e485e4106f57530b3a9c601add75671379f4" },
+    .{ .name = "sample.mp3", .bytes = sample_mp3, .media_type = .audio, .maybe_frame_limit = null, .decoded_sha256 = "effdb6ea3be3596636c5e0f16d6f7e59209a8a73984edc437e025dad11413f94", .maybe_x86_64_decoded_sha256 = null },
     .{ .name = "sample.ogg", .bytes = @embedFile("samples/sample.ogg"), .media_type = .audio, .maybe_frame_limit = null, .decoded_sha256 = "e4aefa60c3cadafeb48bf5869332b4c93513ee23a6c48bb76037ee8a5f9f151a", .maybe_x86_64_decoded_sha256 = "dad290dbfe35d90949d47967d63240e7d449016e76010d3c4b77ce57677a1913" },
     .{ .name = "sample4.opus", .bytes = sample4_opus, .media_type = .audio, .maybe_frame_limit = null, .decoded_sha256 = "7e88ed9ce78f8d564c3ed7b4f0f1b57b3cc1be8a8478fb4d1d535efb47d127f9", .maybe_x86_64_decoded_sha256 = null },
     .{ .name = "sample.webp", .bytes = @embedFile("samples/sample.webp"), .media_type = .image, .maybe_frame_limit = null, .decoded_sha256 = "9d6b02630216f275f621b770d2e0137709be6a2290438edf5a5c358d96f2cb9a", .maybe_x86_64_decoded_sha256 = "9d6b02630216f275f621b770d2e0137709be6a2290438edf5a5c358d96f2cb9a" },
