@@ -16,7 +16,9 @@ swr_context: *av.swr.Context,
 /// Set once the first frame that needs converting has set the context up.
 maybe_input_sample_rate: ?u32,
 
-pub const Error = av.Error || Io.Cancelable;
+pub const ConvertError = av.Error || error{FormatChanged};
+
+pub const Error = ConvertError || Io.Cancelable;
 
 pub const Format = struct {
     sample_rate: u32,
@@ -60,7 +62,7 @@ pub fn run(self: *Sample, io: Io, input: *stage.FrameQueue, output: *stage.Frame
 
 /// Takes ownership of `frame` and returns it, or the converted frame that replaces it;
 /// null when the resampler holds every sample back for now.
-pub fn convert(self: *Sample, frame: *av.Frame) av.Error!?*av.Frame {
+pub fn convert(self: *Sample, frame: *av.Frame) ConvertError!?*av.Frame {
     if (self.maybe_input_sample_rate == null and self.matches(frame)) {
         return frame;
     }
@@ -77,22 +79,33 @@ pub fn convert(self: *Sample, frame: *av.Frame) av.Error!?*av.Frame {
 
     const input_sample_rate = try self.configure(converted, frame);
     const next_pts = self.swr_context.next_pts(self.inputPts(frame, input_sample_rate));
-    try self.swr_context.convert_frame(converted, frame);
+    try self.convertFrame(converted, frame);
 
     return self.stamped(converted, next_pts, input_sample_rate);
 }
 
 /// The samples the resampler still holds, or null when there are none.
-pub fn flush(self: *Sample) av.Error!?*av.Frame {
+pub fn flush(self: *Sample) ConvertError!?*av.Frame {
     const input_sample_rate = self.maybe_input_sample_rate orelse return null;
 
     const converted = try self.allocTarget();
     errdefer stage.free(converted);
 
     const next_pts = self.swr_context.next_pts(std.math.minInt(i64));
-    try self.swr_context.convert_frame(converted, null);
+    try self.convertFrame(converted, null);
 
     return self.stamped(converted, next_pts, input_sample_rate);
+}
+
+/// swresample holds to the input format of the first frame; a stream that changes it
+/// midway, as a crafted upload can, fails instead of converting with stale settings.
+fn convertFrame(self: *Sample, converted: *av.Frame, maybe_frame: ?*const av.Frame) ConvertError!void {
+    const result = av.swr_convert_frame(self.swr_context, converted, maybe_frame);
+    if (result == @backingInt(av.ERROR.INPUT_CHANGED) or result == @backingInt(av.ERROR.OUTPUT_CHANGED)) {
+        return error.FormatChanged;
+    }
+
+    _ = try av.wrap(result);
 }
 
 fn allocTarget(self: *const Sample) av.Error!*av.Frame {
@@ -178,6 +191,36 @@ test "frames whose channel layout is unspecified convert one after another" {
         const converted = maybe_converted orelse continue;
         stage.free(converted);
     }
+}
+
+test "a stream whose sample rate changes midway is an error, not a crash" {
+    const mono_16k: Format = .{ .sample_rate = 16_000, .channel_count = 1, .sample_format = .FLT };
+
+    var sample_converter: Sample = try .init(mono_16k);
+    defer sample_converter.deinit();
+
+    const first = try sample_converter.convert(try converter_testing.audioFrame(stereo_48k, 0, 1000));
+    if (first) |converted| {
+        stage.free(converted);
+    }
+
+    const stereo_44k: Format = .{ .sample_rate = 44_100, .channel_count = 2, .sample_format = .FLTP };
+    try testing.expectError(error.FormatChanged, sample_converter.convert(try converter_testing.audioFrame(stereo_44k, 1000, 1000)));
+}
+
+test "an unspecified layout of a channel count without a default converts or fails, never crashes" {
+    const mono_16k: Format = .{ .sample_rate = 16_000, .channel_count = 1, .sample_format = .FLT };
+
+    var sample_converter: Sample = try .init(mono_16k);
+    defer sample_converter.deinit();
+
+    const frame = try converter_testing.audioFrame(stereo_48k, 0, 1000);
+    frame.ch_layout = .{ .order = .UNSPEC, .nb_channels = 25, .u = .{ .mask = 0 }, .@"opaque" = null };
+    if (sample_converter.convert(frame)) |maybe_converted| {
+        if (maybe_converted) |converted| {
+            stage.free(converted);
+        }
+    } else |_| {}
 }
 
 test "converts the sample format at the same rate, timing frames without timestamps" {

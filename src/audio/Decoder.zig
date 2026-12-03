@@ -41,7 +41,7 @@ pub fn deinit(self: *Decoder) void {
     self.codec_context.free();
 }
 
-pub const DecodeIntoError = InitError || Io.Writer.Error;
+pub const DecodeIntoError = InitError || converter.Sample.ConvertError || Io.Writer.Error;
 
 /// Decodes the best audio stream of a file in memory, such as an upload, to `target`
 /// (16 kHz mono f32 for Whisper-style encoders, say) and writes the samples to `output`
@@ -101,6 +101,17 @@ test "decodes a wav to 16 kHz mono f32 as ffmpeg resamples it" {
         try testing.expectApproxEqAbs(reference_sample, decoded_sample, std.math.floatEps(f32));
     }
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "decoding in one call trims the encoder padding as the stages do" {
+    var hash_buffer: [64 * 1024]u8 = undefined;
+    var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+
+    try decodeInto(conformance.earth_mp4, .{ .sample_rate = 48_000, .channel_count = 2, .sample_format = .FLT }, &hashing.writer);
+    try hashing.writer.flush();
+
+    const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+    try testing.expectEqualStrings(conformance.earth_audio_f32le_sha256, &digest);
 }
 
 test "decodes aac to the samples ffmpeg produces" {
