@@ -46,17 +46,25 @@ A module that depends on zmm needs, in its own `MODULE.bazel` and `.bazelrc`:
 
 Uploads are bytes in memory; each call below reads them in place.
 
-- Images: `image.Decoder.decodeFirst(bytes)` gives the picture,
+- Images: `image.Decoder.decodeFirst(bytes)` gives the picture, HEIC tile grids
+  composed, and refuses anything over `media.codec.max_pixel_count` (8192 x 8192);
   `media.Orientation.ofFrame(frame).turnedSize(width, height)` its upright size to
-  pick a target from, and `converter.Pixel.initUpright(target)` scales and turns it.
+  pick a target from, and `converter.Pixel.initUpright(target)` scales and turns it,
+  with `setFilter` choosing the processor's resampling (bilinear, bicubic, ...).
 - Audio: `audio.Decoder.decodeInto(bytes, .{ .sample_rate = 16_000, .channel_count = 1,
   .sample_format = .FLT }, writer)` writes the samples where the caller wants them.
 - Video: `Demuxer` → `video.Decoder` → `video.Sampler` → `converter.Pixel`, with
   `Sampler.spreadInterval(rate, duration, cap)`, with the duration from
   `demuxer.maybeDuration()`, to spread the frames over the whole clip. `video.Decoder.initOnDevice(options, &device, .device)` on a
   shared `media.HardwareDevice` leaves frames on the GPU until `Pixel` takes them.
-- Speech out: `audio.Encoder` into `media.Muxer.initMemory`, as WAV, raw PCM,
-  G.711, Opus, MP3, AAC or FLAC.
+- Speech out: `audio.Encoder.encodeAll(io, samples, codec, options, &muxer)` on a
+  `media.Muxer` over memory or a stream, as WAV, raw PCM, G.711, Opus, MP3, AAC or FLAC.
+- Video out: `video.Encoder.encodeAll` the same way, RGB or YUV frames read in place,
+  to H.264 on the platform's hardware encoder.
+
+AV1 decodes on the CPU through dav1d even with a device: ffmpeg's own AV1 decoder
+only works through a hwaccel and fails at the first frame where there is none, so it
+could not fall back.
 
 `zig build` still links the `../ffmpeg` fork (FFmpeg 8.1.3) through the fork's
 own bindings; `src/av` follows the 9.0.1 that Bazel builds, and
