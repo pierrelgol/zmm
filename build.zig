@@ -70,6 +70,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "av", .module = av_mod },
             .{ .name = "media", .module = media_mod },
+            .{ .name = "converter", .module = converter_mod },
             .{ .name = "conformance", .module = conformance_mod },
         },
     });

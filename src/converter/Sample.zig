@@ -66,6 +66,12 @@ pub fn convert(self: *Sample, frame: *av.Frame) av.Error!?*av.Frame {
     }
     defer stage.free(frame);
 
+    // swresample gives an unspecified layout, as in a WAV without a channel mask, the
+    // default one when it starts, then takes each such frame for a layout change.
+    if (frame.ch_layout.order == .UNSPEC) {
+        frame.ch_layout = .from_channel_count(frame.ch_layout.nb_channels);
+    }
+
     const converted = try self.allocTarget();
     errdefer stage.free(converted);
 
@@ -156,6 +162,22 @@ test "frames already in the target format pass through" {
 
     try testing.expectEqual(frame, converted);
     try testing.expectEqual(null, try sample_converter.flush());
+}
+
+test "frames whose channel layout is unspecified convert one after another" {
+    const mono_16k: Format = .{ .sample_rate = 16_000, .channel_count = 1, .sample_format = .FLT };
+
+    var sample_converter: Sample = try .init(mono_16k);
+    defer sample_converter.deinit();
+
+    for (0..3) |frame_index| {
+        const frame = try converter_testing.audioFrame(stereo_48k, frame_index * 1000, 1000);
+        frame.ch_layout = .{ .order = .UNSPEC, .nb_channels = 2, .u = .{ .mask = 0 }, .@"opaque" = null };
+
+        const maybe_converted = try sample_converter.convert(frame);
+        const converted = maybe_converted orelse continue;
+        stage.free(converted);
+    }
 }
 
 test "converts the sample format at the same rate, timing frames without timestamps" {

@@ -55,14 +55,7 @@ pub fn decodeFirst(bytes: []const u8) DecodeFirstError!*av.Frame {
     defer decoder.deinit();
 
     while (true) {
-        const maybe_packet = try demuxer.readPacket();
-        if (maybe_packet) |packet| {
-            if (packet.stream_index != stream_index) {
-                stage.free(packet);
-                continue;
-            }
-        }
-
+        const maybe_packet = try demuxer.readPacketOf(stream_index);
         try media.codec.sendPacket(decoder.codec_context, maybe_packet);
         if (try media.codec.receiveFrame(decoder.codec_context, stream.time_base)) |frame| {
             return frame;

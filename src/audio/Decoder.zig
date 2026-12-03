@@ -7,9 +7,12 @@ const media = @import("media");
 const testing = std.testing;
 const conformance = @import("conformance");
 
+const converter = @import("converter");
+
 const Demuxer = media.Demuxer;
 const stage = media.stage;
 const audio_testing = @import("testing.zig");
+const raw = @import("raw.zig");
 
 const Decoder = @This();
 
@@ -38,10 +41,66 @@ pub fn deinit(self: *Decoder) void {
     self.codec_context.free();
 }
 
+pub const DecodeIntoError = InitError || Io.Writer.Error;
+
+/// Decodes the best audio stream of a file in memory, such as an upload, to `target`
+/// (16 kHz mono f32 for Whisper-style encoders, say) and writes the samples to `output`
+/// interleaved, so the caller decides where they land. Runs on the calling thread.
+pub fn decodeInto(bytes: []const u8, target: converter.Sample.Format, output: *Io.Writer) DecodeIntoError!void {
+    var memory: Demuxer.Memory = .init(bytes);
+    var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
+    defer demuxer.deinit();
+
+    const stream_index = try demuxer.bestStream(.AUDIO);
+    const stream = demuxer.stream(stream_index);
+
+    var decoder: Decoder = try .init(.{ .stream = stream, .threading = .default });
+    defer decoder.deinit();
+
+    var sample_converter: converter.Sample = try .init(target);
+    defer sample_converter.deinit();
+
+    while (true) {
+        const maybe_packet = try demuxer.readPacketOf(stream_index);
+        try media.codec.sendPacket(decoder.codec_context, maybe_packet);
+
+        while (try media.codec.receiveFrame(decoder.codec_context, stream.time_base)) |frame| {
+            const converted = try sample_converter.convert(frame) orelse continue;
+            defer stage.free(converted);
+
+            try raw.writeFrame(output, converted);
+        }
+        if (maybe_packet == null) {
+            break;
+        }
+    }
+
+    const last = try sample_converter.flush() orelse return;
+    defer stage.free(last);
+
+    try raw.writeFrame(output, last);
+}
+
 /// Decodes the packets of `input` into frames sent to `output`, with `pts` in the
 /// stream's time base. Returns early when the next stage stops.
 pub fn run(self: *Decoder, io: Io, input: *stage.PacketQueue, output: *stage.FrameQueue) Error!void {
     return media.codec.decode(io, self.codec_context, self.options.stream.time_base, input, output);
+}
+
+test "decodes a wav to 16 kHz mono f32 as ffmpeg resamples it" {
+    var decoded: Io.Writer.Allocating = .init(testing.allocator);
+    defer decoded.deinit();
+
+    try decodeInto(conformance.sample_wav, .{ .sample_rate = 16_000, .channel_count = 1, .sample_format = .FLT }, &decoded.writer);
+
+    const reference_samples = std.mem.bytesAsSlice(f32, conformance.sample_wav_16k_mono_f32le);
+    const decoded_samples = std.mem.bytesAsSlice(f32, decoded.written());
+    try testing.expectEqual(reference_samples.len, decoded_samples.len);
+    // Exact on arm64; x86_64's SIMD resampler sums in another order (5.96e-8 measured).
+    for (reference_samples, decoded_samples) |reference_sample, decoded_sample| {
+        try testing.expectApproxEqAbs(reference_sample, decoded_sample, std.math.floatEps(f32));
+    }
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
 }
 
 test "decodes aac to the samples ffmpeg produces" {

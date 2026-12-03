@@ -70,6 +70,11 @@ pub const opus_head_f32le = @embedFile("samples/sample4_opus_head.f32");
 /// Linux binary, so opus moves by up to one float step there (1.19e-7 measured).
 pub const opus_tolerance: f32 = 2.0e-7;
 pub const sample_ppm = @embedFile("samples/sample.ppm");
+pub const sample_wav = @embedFile("samples/sample.wav");
+
+/// Homebrew ffmpeg 9.0.2: `ffmpeg -i sample.wav -ar 16000 -ac 1 -f f32le`, what a speech
+/// encoder takes, from 44.1 kHz stereo s16.
+pub const sample_wav_16k_mono_f32le = @embedFile("samples/sample_wav_16k_mono.f32");
 
 /// AV1 from SVT-AV1 4.3.0 (`-c:v libsvtav1 -preset 8 -g 5`, 10 frames of 320x240 testsrc2)
 /// in WebM, and remuxed to MP4 with `-c copy`, decoded by `-c:v libdav1d`, which is
