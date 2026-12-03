@@ -52,8 +52,8 @@ Uploads are bytes in memory; each call below reads them in place.
 - Audio: `audio.Decoder.decodeInto(bytes, .{ .sample_rate = 16_000, .channel_count = 1,
   .sample_format = .FLT }, writer)` writes the samples where the caller wants them.
 - Video: `Demuxer` → `video.Decoder` → `video.Sampler` → `converter.Pixel`, with
-  `Sampler.spreadInterval(rate, demuxer.maybeDuration(), cap)` to spread the frames
-  over the whole clip. `video.Decoder.initOnDevice(options, &device, .device)` on a
+  `Sampler.spreadInterval(rate, duration, cap)`, with the duration from
+  `demuxer.maybeDuration()`, to spread the frames over the whole clip. `video.Decoder.initOnDevice(options, &device, .device)` on a
   shared `media.HardwareDevice` leaves frames on the GPU until `Pixel` takes them.
 - Speech out: `audio.Encoder` into `media.Muxer.initMemory`, as WAV, raw PCM,
   G.711, Opus, MP3, AAC or FLAC.

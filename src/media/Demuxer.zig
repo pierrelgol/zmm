@@ -144,9 +144,15 @@ pub fn run(self: *Demuxer, io: Io, outputs: []const ?*stage.PacketQueue) Error!v
     }
 }
 
-/// The next packet of stream `stream_index`, skipping the others; null at the end.
-/// The caller frees it with `stage.free`.
+/// The next packet of stream `stream_index`, skipping the others, which the demuxer
+/// then stops reading; null at the end. The caller frees it with `stage.free`.
 pub fn readPacketOf(self: *Demuxer, stream_index: usize) av.Error!?*av.Packet {
+    for (self.format_context.streams[0..self.streamCount()], 0..) |av_stream, index| {
+        if (index != stream_index) {
+            av_stream.discard = .ALL;
+        }
+    }
+
     while (try self.readPacket()) |packet| {
         if (packet.stream_index == stream_index) {
             return packet;

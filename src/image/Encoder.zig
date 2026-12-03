@@ -14,7 +14,7 @@ const Encoder = @This();
 options: Options,
 codec_context: *av.Codec.Context,
 
-pub const Error = media.codec.Error;
+pub const Error = media.codec.EncodeError;
 
 pub const InitError = av.Error || error{FrameSizeUnknown};
 
@@ -139,6 +139,18 @@ fn testJpegRoundTrip() !void {
 
     // JPEG is lossy; at its best quality the average error should stay around one level.
     try testing.expect(media.testing.meanDifference(converted_raw, decoded_raw) < 2.0);
+}
+
+test "a frame of another size is rejected, not read past its planes" {
+    const original = try image_testing.decoding.first(conformance.sample_png);
+    defer stage.free(original);
+
+    var encoder: Encoder = try .init(.{ .stream = image_testing.stream(.PNG, original), .codec_options = &.{} });
+    defer encoder.deinit();
+
+    const smaller = try converter.testing.videoFrame(64, 48, original.format.pixel);
+    try testing.expectError(error.FrameFormatMismatch, image_testing.encode(&encoder, smaller));
+    try testing.expectEqual(1, stage.live_items.load(.monotonic));
 }
 
 test "unknown options are rejected" {

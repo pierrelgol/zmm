@@ -121,10 +121,7 @@ test "keeps two frames a second until it has enough, then stops the decoding" {
 }
 
 test "a spread interval covers the whole clip with the frames allowed" {
-    var memory: Demuxer.Memory = .init(conformance.earth_mp4);
-    var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
-    const duration_microseconds = demuxer.maybeDuration() orelse return error.TestExpectedDuration;
-    demuxer.deinit();
+    const duration_microseconds = try durationOf(conformance.earth_mp4);
 
     const interval = spreadInterval(.{ .num = 2, .den = 1 }, duration_microseconds, 8);
     const times = try sampledTimes(conformance.earth_mp4, .{ .interval = interval, .max_frame_count = 8 });
@@ -151,6 +148,14 @@ test "a clip shorter than the frames asked for gives one frame per interval" {
         try testing.expectApproxEqAbs(@as(f64, @floatFromInt(interval_index * 10)), time, 1.0 / 30.0);
     }
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+fn durationOf(container: []const u8) !i64 {
+    var memory: Demuxer.Memory = .init(container);
+    var demuxer: Demuxer = try .initMemory(&memory, .autodetect);
+    defer demuxer.deinit();
+
+    return demuxer.maybeDuration() orelse error.TestExpectedDuration;
 }
 
 /// The presentation time in seconds of each frame the sampler keeps.

@@ -21,6 +21,8 @@ const send = stage.send;
 
 pub const Error = av.Error || Io.Cancelable;
 
+pub const EncodeError = Error || error{FrameFormatMismatch};
+
 pub const OpenDecoderError = av.Error || error{MediaTypeMismatch};
 
 /// Where a decoder hands over frames it decoded on a hardware device.
@@ -178,7 +180,9 @@ pub fn toMemory(frame: *av.Frame) av.Error!*av.Frame {
 /// The whole of an encoder stage for codecs that take frames as they come: encodes the
 /// frames of `input` into packets sent to `output`, stamped in the encoder's time base.
 /// Returns early when the next stage stops.
-pub fn encode(io: Io, codec_context: *av.Codec.Context, input: *FrameQueue, output: *PacketQueue) Error!void {
+pub fn encode(io: Io, codec_context: *av.Codec.Context, input: *FrameQueue, output: *PacketQueue) EncodeError!void {
+    std.debug.assert(codec_context.codec_type == .VIDEO);
+
     defer output.close(io);
     defer closeInput(io, input);
 
@@ -195,7 +199,7 @@ pub fn encode(io: Io, codec_context: *av.Codec.Context, input: *FrameQueue, outp
     }
 }
 
-fn sendFrame(codec_context: *av.Codec.Context, maybe_frame: ?*av.Frame) av.Error!void {
+fn sendFrame(codec_context: *av.Codec.Context, maybe_frame: ?*av.Frame) (av.Error || error{FrameFormatMismatch})!void {
     defer {
         if (maybe_frame) |frame| {
             free(frame);
@@ -203,6 +207,12 @@ fn sendFrame(codec_context: *av.Codec.Context, maybe_frame: ?*av.Frame) av.Error
     }
 
     if (maybe_frame) |frame| {
+        // A frame of another size or format, or one still on a hardware device, would
+        // have the encoder read past its planes or from a device pointer.
+        if (!matchesEncoder(codec_context, frame)) {
+            return error.FrameFormatMismatch;
+        }
+
         frame.pts = av.Rational.rescale_q(frame.pts, frame.time_base, codec_context.time_base);
         frame.time_base = codec_context.time_base;
         // Decoders mark their keyframes; without this the encoder would copy that choice.
@@ -214,6 +224,12 @@ fn sendFrame(codec_context: *av.Codec.Context, maybe_frame: ?*av.Frame) av.Error
 
 /// Sends every packet the encoder has ready, stamped in its time base. Returns false
 /// when the next stage has stopped.
+fn matchesEncoder(codec_context: *const av.Codec.Context, frame: *const av.Frame) bool {
+    return frame.format.pixel == codec_context.pix_fmt and
+        frame.width == codec_context.width and
+        frame.height == codec_context.height;
+}
+
 pub fn sendEncodedPackets(io: Io, codec_context: *av.Codec.Context, output: *PacketQueue) Error!bool {
     while (true) {
         const packet = try allocPacket();

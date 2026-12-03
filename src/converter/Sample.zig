@@ -199,8 +199,8 @@ test "a stream whose sample rate changes midway is an error, not a crash" {
     var sample_converter: Sample = try .init(mono_16k);
     defer sample_converter.deinit();
 
-    const first = try sample_converter.convert(try converter_testing.audioFrame(stereo_48k, 0, 1000));
-    if (first) |converted| {
+    const maybe_first = try sample_converter.convert(try converter_testing.audioFrame(stereo_48k, 0, 1000));
+    if (maybe_first) |converted| {
         stage.free(converted);
     }
 

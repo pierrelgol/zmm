@@ -13,7 +13,7 @@ options: Options,
 codec_context: *av.Codec.Context,
 parameters: *av.Codec.Parameters,
 
-pub const Error = media.codec.Error;
+pub const Error = media.codec.EncodeError;
 
 pub const Options = struct {
     /// Codec, frame size, pixel format and frame rate of the frames to encode.
