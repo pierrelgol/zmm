@@ -68,12 +68,18 @@ pub const sample_png = @embedFile("samples/sample.png");
 pub const sample_grid_heic = @embedFile("samples/sample_grid.heic");
 pub const sample_grid_heic_sha256 = "21f46be44934877097a27e147c2d6751112e6b832af8e1941b3b1615aa4dee29";
 
+/// testsrc2 at an iPhone photo's 4032x3024, written as HEIC by ImageIO: 48 tiles of
+/// 512x512, the last column and row cropped. Same reference command.
+pub const sample_grid_48_tiles_heic = @embedFile("samples/sample_grid_48_tiles.heic");
+pub const sample_grid_48_tiles_heic_sha256 = "f5a040a6b4d379754be742ef786815737d9636cdacdcbf123ec07223dd779103";
+
 /// The same picture written by ImageIO with EXIF orientation 6, which HEIF keeps as a
 /// rotation of the grid: upright, it is 800x1200.
 pub const sample_grid_rotated_heic = @embedFile("samples/sample_grid_rotated.heic");
 
-/// 68 bytes of PNG whose header claims 12000 x 12000 pixels, 432 MB as RGB24.
-pub const claims_huge_png = @embedFile("samples/claims_12000x12000.png");
+/// 8 KB of valid black 1-bit PNG at 8200 x 8200, just over the pixel cap: 202 MB once
+/// converted to RGB24. Without the cap it decodes.
+pub const over_cap_png = @embedFile("samples/sample_8200x8200_1bit.png");
 pub const sample4_opus = @embedFile("samples/sample4.opus");
 
 /// The first MiB of Homebrew ffmpeg 9.0.2's `ffmpeg -i sample4.opus -f f32le -`.

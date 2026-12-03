@@ -257,19 +257,27 @@ test "decodes a png to its size and pixel format" {
 }
 
 test "a heic photo's tiles come together as ffmpeg composes them" {
-    const frame = try decodeFirst(conformance.sample_grid_heic);
-    defer stage.free(frame);
+    const Grid = struct { bytes: []const u8, width: c_int, height: c_int, sha256: *const [64]u8 };
+    const grids = [_]Grid{
+        .{ .bytes = conformance.sample_grid_heic, .width = 1200, .height = 800, .sha256 = conformance.sample_grid_heic_sha256 },
+        .{ .bytes = conformance.sample_grid_48_tiles_heic, .width = 4032, .height = 3024, .sha256 = conformance.sample_grid_48_tiles_heic_sha256 },
+    };
 
-    try testing.expectEqual(1200, frame.width);
-    try testing.expectEqual(800, frame.height);
+    for (grids) |grid| {
+        const frame = try decodeFirst(grid.bytes);
+        defer stage.free(frame);
 
-    var hash_buffer: [64 * 1024]u8 = undefined;
-    var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
-    try raw.writeFrame(&hashing.writer, frame);
-    try hashing.writer.flush();
+        try testing.expectEqual(grid.width, frame.width);
+        try testing.expectEqual(grid.height, frame.height);
 
-    const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
-    try testing.expectEqualStrings(conformance.sample_grid_heic_sha256, &digest);
+        var hash_buffer: [64 * 1024]u8 = undefined;
+        var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+        try raw.writeFrame(&hashing.writer, frame);
+        try hashing.writer.flush();
+
+        const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+        try testing.expectEqualStrings(grid.sha256, &digest);
+    }
 }
 
 test "a heic photo turns upright by its grid's rotation" {
@@ -293,7 +301,7 @@ test "a heic photo turns upright by its grid's rotation" {
 }
 
 test "a few bytes claiming a huge picture are refused" {
-    if (decodeFirst(conformance.claims_huge_png)) |frame| {
+    if (decodeFirst(conformance.over_cap_png)) |frame| {
         stage.free(frame);
         return error.TestExpectedError;
     } else |_| {}
