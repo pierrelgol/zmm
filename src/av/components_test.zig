@@ -24,7 +24,10 @@ test "no protocol is compiled in" {
     try testing.expectEqual(null, c.avio_find_protocol_name("http://example.com/sample.mp4"));
 }
 
-test "the speech encoder that needs an outside library is built" {
+test "the speech encoders that need outside libraries are built" {
     const opus = try av.Codec.find_encoder(.OPUS);
     try testing.expectEqualStrings("libopus", std.mem.span(opus.name));
+
+    const mp3 = try av.Codec.find_encoder(.MP3);
+    try testing.expectEqualStrings("libmp3lame", std.mem.span(mp3.name));
 }

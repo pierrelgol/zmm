@@ -40,12 +40,13 @@ FFMPEG_COMPONENTS = [
     "mjpeg_encoder",
     "ppm_encoder",
     "rawvideo_encoder",
-    # What speech APIs return: WAV or raw PCM, G.711 for telephony, Opus, AAC, FLAC.
+    # What speech APIs return: WAV or raw PCM, G.711 for telephony, Opus, MP3, AAC, FLAC.
     "pcm_s16le_encoder",
     "pcm_f32le_encoder",
     "pcm_mulaw_encoder",
     "pcm_alaw_encoder",
     "libopus_encoder",
+    "libmp3lame_encoder",
     "mov_demuxer",
     "matroska_demuxer",
     "ogg_demuxer",
@@ -80,6 +81,7 @@ FFMPEG_COMPONENTS = [
     "pcm_f32le_muxer",
     "ogg_muxer",
     "webm_muxer",
+    "mp3_muxer",
     "adts_muxer",
     "flac_muxer",
     "h264_parser",

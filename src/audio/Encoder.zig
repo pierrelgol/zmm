@@ -405,13 +405,8 @@ test "unknown sample rate is an error" {
 }
 
 test "a second of tone survives every format speech APIs return" {
-    const Case = struct {
-        codec_id: av.Codec.ID,
-        sample_format: av.SampleFormat,
-        format_name: [*:0]const u8,
-        lossless: bool,
-    };
-    const cases = [_]Case{
+    // MP3 is in //src/audio:mp3_test, outside the zig build, whose LAME traps on undefined shifts.
+    const formats = [_]audio_testing.ToneFormat{
         .{ .codec_id = .PCM_S16LE, .sample_format = .S16, .format_name = "wav", .lossless = true },
         .{ .codec_id = .PCM_F32LE, .sample_format = .FLT, .format_name = "wav", .lossless = true },
         .{ .codec_id = .FLAC, .sample_format = .S16, .format_name = "flac", .lossless = true },
@@ -422,124 +417,14 @@ test "a second of tone survives every format speech APIs return" {
         .{ .codec_id = .AAC, .sample_format = .FLTP, .format_name = "adts", .lossless = false },
     };
 
-    for (cases) |case| {
+    for (formats) |format| {
         // The zig build's ffmpeg has only ffmpeg's experimental Opus encoder instead of
         // libopus; //src/av:components_test checks Bazel's has libopus.
-        const codec = av.Codec.find_encoder(case.codec_id) catch continue;
+        const codec = av.Codec.find_encoder(format.codec_id) catch continue;
         if (codec.capabilities & av.Codec.CAP_EXPERIMENTAL != 0) {
             continue;
         }
 
-        var container: media.Muxer.Memory = .init(testing.allocator);
-        defer container.deinit();
-
-        try encodeTone(case.codec_id, case.sample_format, case.format_name, &container);
-        if (std.mem.eql(u8, std.mem.span(case.format_name), "wav")) {
-            // Written to memory, the muxer goes back and fills in the RIFF size.
-            try testing.expectEqual(container.written().len - 8, std.mem.readInt(u32, container.written()[4..8], .little));
-        }
-
-        const decoded = try audio_testing.decoding.toBytes(container.written(), .default);
-        defer testing.allocator.free(decoded);
-
-        var memory: media.Demuxer.Memory = .init(container.written());
-        var demuxer: media.Demuxer = try .initMemory(&memory, .autodetect);
-        defer demuxer.deinit();
-
-        const identity = demuxer.stream(try demuxer.bestStream(.AUDIO));
-        try testing.expectEqual(case.codec_id, identity.codec_id);
-        try testing.expectEqual(audio_testing.sample_rate, identity.sample_rate);
-        try testing.expectEqual(audio_testing.channel_count, identity.channel_count);
-
-        const sample_size: usize = @intCast(identity.sample_format.get_bytes_per_sample());
-        const sample_count = decoded.len / (sample_size * audio_testing.channel_count);
-        if (case.lossless) {
-            try testing.expectEqual(tone_sample_count, sample_count);
-            try expectTone(identity.sample_format, decoded);
-        } else {
-            // Lossy codecs pad to whole frames, and some add their encoder delay.
-            try testing.expect(sample_count >= tone_sample_count and sample_count <= tone_sample_count + 3072);
-            try testing.expectApproxEqAbs(tone_rms, rootMeanSquare(identity.sample_format, decoded), 0.03);
-        }
+        try audio_testing.expectToneRoundTrip(format);
     }
-}
-
-const tone_frame_size = 1000;
-const tone_frame_count = 48;
-const tone_sample_count = tone_frame_size * tone_frame_count;
-/// The tone is a sine at half volume.
-const tone_rms = 0.5 / std.math.sqrt2;
-
-fn encodeTone(codec_id: av.Codec.ID, sample_format: av.SampleFormat, format_name: [*:0]const u8, container: *media.Muxer.Memory) !void {
-    const io = testing.io;
-
-    var muxer: media.Muxer = try .initMemory(container, format_name);
-    defer muxer.deinit();
-
-    var encoder: Encoder = try .init(.{
-        .stream = audio_testing.stream(codec_id, sample_format),
-        .codec_options = &.{},
-        .global_header = muxer.needsGlobalHeader(),
-    });
-    defer encoder.deinit();
-    try testing.expectEqual(sample_format, encoder.sampleFormat());
-
-    _ = try muxer.addStream(encoder.stream());
-    try muxer.writeHeader(&.{});
-
-    var tone_buffer: [4]*av.Frame = undefined;
-    var tone: stage.FrameQueue = .init(&tone_buffer);
-    var packet_buffer: [4]*av.Packet = undefined;
-    var packets: stage.PacketQueue = .init(&packet_buffer);
-
-    var feeding = try io.concurrent(audio_testing.feedTone, .{ io, sample_format, tone_frame_size, tone_frame_count, &tone });
-    var encoding = try io.concurrent(run, .{ &encoder, io, &tone, &packets });
-
-    const mux_result = muxer.run(io, &.{&packets});
-    const encode_result = encoding.await(io);
-    const feed_result = feeding.await(io);
-    try feed_result;
-    try encode_result;
-    try mux_result;
-}
-
-fn expectTone(sample_format: av.SampleFormat, decoded: []const u8) !void {
-    for (0..tone_sample_count) |sample_index| {
-        for (0..audio_testing.channel_count) |channel_index| {
-            const position = sample_index * audio_testing.channel_count + channel_index;
-            const expected = audio_testing.sample(sample_index, channel_index);
-            switch (sample_format) {
-                .S16 => {
-                    const actual = std.mem.bytesAsSlice(i16, decoded)[position];
-                    try testing.expectEqual(@as(i16, @intFromFloat(expected * std.math.maxInt(i16))), actual);
-                },
-                .FLT => {
-                    try testing.expectEqual(expected, std.mem.bytesAsSlice(f32, decoded)[position]);
-                },
-                else => unreachable,
-            }
-        }
-    }
-}
-
-fn rootMeanSquare(sample_format: av.SampleFormat, decoded: []const u8) f32 {
-    var sum: f64 = 0;
-    var count: usize = 0;
-    switch (sample_format) {
-        .S16 => {
-            for (std.mem.bytesAsSlice(i16, decoded)) |value| {
-                const normalized = @as(f64, @floatFromInt(value)) / std.math.maxInt(i16);
-                sum += normalized * normalized;
-                count += 1;
-            }
-        },
-        .FLT, .FLTP => {
-            for (std.mem.bytesAsSlice(f32, decoded)) |value| {
-                sum += @as(f64, value) * value;
-                count += 1;
-            }
-        },
-        else => unreachable,
-    }
-    return @floatCast(@sqrt(sum / @as(f64, @floatFromInt(count))));
 }

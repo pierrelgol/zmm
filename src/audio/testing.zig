@@ -8,6 +8,7 @@ const testing = std.testing;
 const conformance = @import("conformance");
 
 const Decoder = @import("Decoder.zig");
+const Encoder = @import("Encoder.zig");
 const raw = @import("raw.zig");
 
 const stage = media.stage;
@@ -120,4 +121,128 @@ pub fn collectPackets(io: Io, packets: *stage.PacketQueue, packets_out: *std.Arr
         defer stage.free(packet);
         try packets_out.append(testing.allocator, .{ .pts = packet.pts, .duration = packet.duration });
     }
+}
+
+/// A format the tone goes through and back, as speech APIs return it.
+pub const ToneFormat = struct {
+    codec_id: av.Codec.ID,
+    sample_format: av.SampleFormat,
+    format_name: [*:0]const u8,
+    lossless: bool,
+};
+
+/// Encodes a second of tone into memory, decodes it back, and checks it survived:
+/// sample for sample when lossless, by loudness otherwise.
+pub fn expectToneRoundTrip(format: ToneFormat) !void {
+    var container: media.Muxer.Memory = .init(testing.allocator);
+    defer container.deinit();
+
+    try encodeTone(format.codec_id, format.sample_format, format.format_name, &container);
+    if (std.mem.eql(u8, std.mem.span(format.format_name), "wav")) {
+        // Written to memory, the muxer goes back and fills in the RIFF size.
+        try testing.expectEqual(container.written().len - 8, std.mem.readInt(u32, container.written()[4..8], .little));
+    }
+
+    const decoded = try decoding.toBytes(container.written(), .default);
+    defer testing.allocator.free(decoded);
+
+    var memory: media.Demuxer.Memory = .init(container.written());
+    var demuxer: media.Demuxer = try .initMemory(&memory, .autodetect);
+    defer demuxer.deinit();
+
+    const identity = demuxer.stream(try demuxer.bestStream(.AUDIO));
+    try testing.expectEqual(format.codec_id, identity.codec_id);
+    try testing.expectEqual(sample_rate, identity.sample_rate);
+    try testing.expectEqual(channel_count, identity.channel_count);
+
+    const sample_size: usize = @intCast(identity.sample_format.get_bytes_per_sample());
+    const sample_count = decoded.len / (sample_size * channel_count);
+    if (format.lossless) {
+        try testing.expectEqual(tone_sample_count, sample_count);
+        try expectTone(identity.sample_format, decoded);
+    } else {
+        // Lossy codecs pad to whole frames, and some add their encoder delay.
+        try testing.expect(sample_count >= tone_sample_count and sample_count <= tone_sample_count + 3072);
+        try testing.expectApproxEqAbs(tone_rms, rootMeanSquare(identity.sample_format, decoded), 0.03);
+    }
+}
+
+const tone_frame_size = 1000;
+const tone_frame_count = 48;
+const tone_sample_count = tone_frame_size * tone_frame_count;
+/// The tone is a sine at half volume.
+const tone_rms = 0.5 / std.math.sqrt2;
+
+fn encodeTone(codec_id: av.Codec.ID, sample_format: av.SampleFormat, format_name: [*:0]const u8, container: *media.Muxer.Memory) !void {
+    const io = testing.io;
+
+    var muxer: media.Muxer = try .initMemory(container, format_name);
+    defer muxer.deinit();
+
+    var encoder: Encoder = try .init(.{
+        .stream = stream(codec_id, sample_format),
+        .codec_options = &.{},
+        .global_header = muxer.needsGlobalHeader(),
+    });
+    defer encoder.deinit();
+    try testing.expectEqual(sample_format, encoder.sampleFormat());
+
+    _ = try muxer.addStream(encoder.stream());
+    try muxer.writeHeader(&.{});
+
+    var tone_buffer: [4]*av.Frame = undefined;
+    var tone: stage.FrameQueue = .init(&tone_buffer);
+    var packet_buffer: [4]*av.Packet = undefined;
+    var packets: stage.PacketQueue = .init(&packet_buffer);
+
+    var feeding = try io.concurrent(feedTone, .{ io, sample_format, tone_frame_size, tone_frame_count, &tone });
+    var encoding = try io.concurrent(Encoder.run, .{ &encoder, io, &tone, &packets });
+
+    const mux_result = muxer.run(io, &.{&packets});
+    const encode_result = encoding.await(io);
+    const feed_result = feeding.await(io);
+    try feed_result;
+    try encode_result;
+    try mux_result;
+}
+
+fn expectTone(sample_format: av.SampleFormat, decoded: []const u8) !void {
+    for (0..tone_sample_count) |sample_index| {
+        for (0..channel_count) |channel_index| {
+            const position = sample_index * channel_count + channel_index;
+            const expected = sample(sample_index, channel_index);
+            switch (sample_format) {
+                .S16 => {
+                    const actual = std.mem.bytesAsSlice(i16, decoded)[position];
+                    try testing.expectEqual(@as(i16, @intFromFloat(expected * std.math.maxInt(i16))), actual);
+                },
+                .FLT => {
+                    try testing.expectEqual(expected, std.mem.bytesAsSlice(f32, decoded)[position]);
+                },
+                else => unreachable,
+            }
+        }
+    }
+}
+
+fn rootMeanSquare(sample_format: av.SampleFormat, decoded: []const u8) f32 {
+    var sum: f64 = 0;
+    var count: usize = 0;
+    switch (sample_format) {
+        .S16 => {
+            for (std.mem.bytesAsSlice(i16, decoded)) |value| {
+                const normalized = @as(f64, @floatFromInt(value)) / std.math.maxInt(i16);
+                sum += normalized * normalized;
+                count += 1;
+            }
+        },
+        .FLT, .FLTP => {
+            for (std.mem.bytesAsSlice(f32, decoded)) |value| {
+                sum += @as(f64, value) * value;
+                count += 1;
+            }
+        },
+        else => unreachable,
+    }
+    return @floatCast(@sqrt(sum / @as(f64, @floatFromInt(count))));
 }

@@ -89,3 +89,11 @@ single_version_override(
         "//bazel:ffmpeg_nvdec.patch",
     ],
 )
+
+# LAME shifts negative values left, which is undefined; Zig compiles C with
+# -fsanitize=undefined in safe modes, where that traps. Consumers must carry it too.
+single_version_override(
+    module_name = "lame",
+    patch_strip = 1,
+    patches = ["//bazel:lame_undefined_shifts.patch"],
+)
