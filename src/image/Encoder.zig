@@ -39,7 +39,7 @@ pub fn init(options: Options) InitError!Encoder {
 
     codec_context.width = @intCast(identity.width);
     codec_context.height = @intCast(identity.height);
-    codec_context.pix_fmt = media.codec.supportedFormat(av.PixelFormat, try codec.supported_config(av.PixelFormat, .PIX_FORMAT), identity.pixel_format);
+    codec_context.pix_fmt = media.codec.supportedPixelFormat(try codec.supported_config(av.PixelFormat, .PIX_FORMAT), identity.pixel_format);
     codec_context.time_base = timeBase(identity);
 
     try media.codec.open(codec_context, codec, options.codec_options);

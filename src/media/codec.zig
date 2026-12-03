@@ -78,6 +78,27 @@ pub fn setGlobalHeader(codec_context: *av.Codec.Context, global_header: bool) vo
 }
 
 /// `wanted` when the codec takes it, otherwise the codec's preferred format.
+/// Like `supportedFormat`, but never falls back to a hardware format such as
+/// VideoToolbox's, which only frames already on the device are in.
+pub fn supportedPixelFormat(supported: []const av.PixelFormat, wanted: av.PixelFormat) av.PixelFormat {
+    if (supported.len == 0 or std.mem.indexOfScalar(av.PixelFormat, supported, wanted) != null) {
+        return wanted;
+    }
+
+    for (supported) |pixel_format| {
+        if (isInMemory(pixel_format)) {
+            return pixel_format;
+        }
+    }
+
+    return supported[0];
+}
+
+fn isInMemory(pixel_format: av.PixelFormat) bool {
+    const descriptor = av.PixFmtDescriptor.get(pixel_format) orelse return false;
+    return descriptor.flags & av.PixFmtDescriptor.FLAG_HWACCEL == 0;
+}
+
 pub fn supportedFormat(comptime Format: type, supported: []const Format, wanted: Format) Format {
     if (supported.len == 0) {
         return wanted;
