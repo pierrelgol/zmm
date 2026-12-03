@@ -2310,6 +2310,7 @@ pub const SEEK = packed struct(c_int) {
 pub const Codec = extern struct {
     /// `capabilities`: the encoder takes audio frames of any size, not just `Context.frame_size`.
     pub const CAP_VARIABLE_FRAME_SIZE: c_int = 1 << 16;
+    pub const CAP_EXPERIMENTAL: c_int = 1 << 9;
 
     pub const ID = enum(c_uint) {
         NONE = 0,

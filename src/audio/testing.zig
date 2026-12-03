@@ -96,6 +96,10 @@ pub fn toneFrame(sample_format: av.SampleFormat, first_sample: usize, sample_cou
                     const samples: [*]f32 = @ptrCast(@alignCast(frame.extended_data[channel_index]));
                     samples[sample_index] = value;
                 },
+                .FLT => {
+                    const samples: [*]f32 = @ptrCast(@alignCast(frame.extended_data[0]));
+                    samples[sample_index * channel_count + channel_index] = value;
+                },
                 else => unreachable,
             }
         }
