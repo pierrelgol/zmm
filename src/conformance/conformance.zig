@@ -56,6 +56,33 @@ test "av1 decodes through dav1d to the frames ffmpeg produces" {
     }
 }
 
+test "each resize filter scales as ffmpeg's scale filter does" {
+    inline for (conformance.resized_samples) |resized| {
+        const frame = try image.Decoder.decodeFirst(conformance.sample_png);
+
+        var pixel_converter: converter.Pixel = converter.Pixel.init(.{ .width = 224, .height = 224, .pixel_format = .RGB24 }) catch |err| {
+            media.stage.free(frame);
+            return err;
+        };
+        defer pixel_converter.deinit();
+        pixel_converter.setFilter(resized.filter) catch |err| {
+            media.stage.free(frame);
+            return err;
+        };
+
+        const scaled = try pixel_converter.convert(frame);
+        defer media.stage.free(scaled);
+
+        var hash_buffer: [64 * 1024]u8 = undefined;
+        var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+        try image.raw.writeFrame(&hashing.writer, scaled);
+        try hashing.writer.flush();
+
+        const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+        try testing.expectEqualStrings(resized.rgb24_sha256, &digest);
+    }
+}
+
 test "opus decodes within a float step of ffmpeg on every architecture" {
     var decoded: Io.Writer.Allocating = .init(testing.allocator);
     defer decoded.deinit();

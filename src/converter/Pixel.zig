@@ -47,6 +47,26 @@ pub fn initUpright(target: Format) error{ OutOfMemory, UnorientablePixelFormat }
     return pixel_converter;
 }
 
+/// How scaling resamples: CLIP and Qwen2-VL processors resize bicubic, SigLIP and
+/// Gemma 3 bilinear. Close to PIL's resampling of the same name, not exactly equal.
+pub const Filter = enum {
+    bilinear,
+    bicubic,
+    lanczos,
+    area,
+};
+
+/// Scales with `filter` from now on, instead of swscale's default, bicubic.
+pub fn setFilter(self: *Pixel, filter: Filter) av.Error!void {
+    const flags: av.sws.Flags = switch (filter) {
+        .bilinear => .{ .BILINEAR = true },
+        .bicubic => .{ .BICUBIC = true },
+        .lanczos => .{ .LANCZOS = true },
+        .area => .{ .AREA = true },
+    };
+    _ = try av.wrap(av.av_opt_set_int(self.sws_context, "sws_flags", @as(c_int, @bitCast(flags)), .{}));
+}
+
 pub fn deinit(self: *Pixel) void {
     self.sws_context.free();
 }

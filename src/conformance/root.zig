@@ -70,6 +70,20 @@ pub const opus_head_f32le = @embedFile("samples/sample4_opus_head.f32");
 /// Linux binary, so opus moves by up to one float step there (1.19e-7 measured).
 pub const opus_tolerance: f32 = 2.0e-7;
 pub const sample_ppm = @embedFile("samples/sample.ppm");
+
+/// sample.png scaled to 224x224 RGB24 by Homebrew ffmpeg 9.0.2:
+/// `ffmpeg -i sample.png -vf scale=224:224:flags=<filter> -pix_fmt rgb24 -f rawvideo`.
+pub const ResizedSample = struct {
+    filter: @EnumLiteral(),
+    rgb24_sha256: *const [64]u8,
+};
+
+pub const resized_samples = [_]ResizedSample{
+    .{ .filter = .bilinear, .rgb24_sha256 = "f6d712e5e3d047755fb959dd1fb729759396a8cb51d50e297a92ef1686c7533c" },
+    .{ .filter = .bicubic, .rgb24_sha256 = "3bcdc12186538c3814721fa279345de53dda86cf67df15b8f151ab45248ad8cb" },
+    .{ .filter = .lanczos, .rgb24_sha256 = "b681cefe991a284646d02930af464c275b17aa2adb3364c6fe8f0e0e8e5b95bd" },
+    .{ .filter = .area, .rgb24_sha256 = "ee0390adc5c8f3c592a6168e5d74b27b2ae3a0e898238c93bc02325a5e7163a6" },
+};
 pub const sample_wav = @embedFile("samples/sample.wav");
 
 /// Homebrew ffmpeg 9.0.2: `ffmpeg -i sample.wav -ar 16000 -ac 1 -f f32le`, what a speech
