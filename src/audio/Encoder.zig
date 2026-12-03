@@ -4,6 +4,8 @@ const av = @import("av");
 const media = @import("media");
 const testing = std.testing;
 
+const converter = @import("converter");
+
 const Decoder = @import("Decoder.zig");
 const raw = @import("raw.zig");
 const stage = media.stage;
@@ -98,6 +100,113 @@ pub fn stream(self: *const Encoder) media.Stream {
     identity.time_base = self.codec_context.time_base;
     identity.maybe_parameters = self.parameters;
     return identity;
+}
+
+/// Samples held in one buffer, as a speech model returns them.
+pub const Samples = struct {
+    /// Interleaved, in `format`, which must not be planar.
+    bytes: []const u8,
+    format: converter.Sample.Format,
+};
+
+pub const EncodeAllError = InitError || Error || media.Muxer.Error || converter.Sample.ConvertError ||
+    Io.ConcurrentError || error{ MissingCodecParameters, TooManyStreams, PartialSample };
+
+/// Encodes `samples` as `codec_id` into `muxer`, which must have no stream yet, and
+/// finishes the file: what a speech model returns, as WAV, Opus or MP3, say, into
+/// memory or a stream. The samples convert to the encoder's sample format on the way,
+/// at their own rate and channel count, which the codec must take.
+pub fn encodeAll(io: Io, samples: Samples, codec_id: av.Codec.ID, codec_options: []const media.Option, muxer: *media.Muxer) EncodeAllError!void {
+    std.debug.assert(!samples.format.sample_format.is_planar());
+
+    var encoder: Encoder = try .init(.{
+        .stream = .{
+            .media_type = .AUDIO,
+            .codec_id = codec_id,
+            .width = 0,
+            .height = 0,
+            .pixel_format = .NONE,
+            .frame_rate = .{ .num = 0, .den = 1 },
+            .sample_rate = samples.format.sample_rate,
+            .channel_count = samples.format.channel_count,
+            .sample_format = samples.format.sample_format,
+            .time_base = .{ .num = 1, .den = @intCast(samples.format.sample_rate) },
+            .bit_rate = 0,
+            .maybe_parameters = null,
+        },
+        .codec_options = codec_options,
+        .global_header = muxer.needsGlobalHeader(),
+    });
+    defer encoder.deinit();
+
+    _ = try muxer.addStream(encoder.stream());
+    try muxer.writeHeader(&.{});
+
+    var sample_converter: converter.Sample = try .init(.{
+        .sample_rate = samples.format.sample_rate,
+        .channel_count = samples.format.channel_count,
+        .sample_format = encoder.sampleFormat(),
+    });
+    defer sample_converter.deinit();
+
+    var frame_buffer: [4]*av.Frame = undefined;
+    var frames: stage.FrameQueue = .init(&frame_buffer);
+    var packet_buffer: [4]*av.Packet = undefined;
+    var packets: stage.PacketQueue = .init(&packet_buffer);
+
+    var feeding = try io.concurrent(feedSamples, .{ io, samples, &sample_converter, &frames });
+    var encoding = try io.concurrent(run, .{ &encoder, io, &frames, &packets });
+
+    const mux_result = muxer.run(io, &.{&packets});
+    const encode_result = encoding.await(io);
+    const feed_result = feeding.await(io);
+    try feed_result;
+    try encode_result;
+    try mux_result;
+}
+
+/// Samples per frame handed to the encoder, which recuts them to its own frame size.
+const feed_frame_size = 4096;
+
+fn feedSamples(io: Io, samples: Samples, sample_converter: *converter.Sample, output: *stage.FrameQueue) (converter.Sample.Error || error{PartialSample})!void {
+    defer output.close(io);
+
+    const format = samples.format;
+    const bytes_per_sample: usize = @intCast(format.sample_format.get_bytes_per_sample());
+    const bytes_per_instant = bytes_per_sample * format.channel_count;
+    if (samples.bytes.len % bytes_per_instant != 0) {
+        return error.PartialSample;
+    }
+
+    const instant_count = samples.bytes.len / bytes_per_instant;
+    var first_instant: usize = 0;
+    while (first_instant < instant_count) {
+        const frame_instant_count = @min(feed_frame_size, instant_count - first_instant);
+
+        const frame = try stage.allocFrame();
+        frame.nb_samples = @intCast(frame_instant_count);
+        frame.format = .{ .sample = format.sample_format };
+        frame.sample_rate = @intCast(format.sample_rate);
+        frame.ch_layout = .from_channel_count(@intCast(format.channel_count));
+        frame.pts = @intCast(first_instant);
+        frame.time_base = .{ .num = 1, .den = @intCast(format.sample_rate) };
+        frame.get_buffer(0) catch |err| {
+            stage.free(frame);
+            return err;
+        };
+
+        const first_byte = first_instant * bytes_per_instant;
+        @memcpy(frame.extended_data[0][0 .. frame_instant_count * bytes_per_instant], samples.bytes[first_byte..][0 .. frame_instant_count * bytes_per_instant]);
+        first_instant += frame_instant_count;
+
+        const converted = try sample_converter.convert(frame) orelse continue;
+        if (!try stage.send(io, output, converted)) {
+            return;
+        }
+    }
+
+    const last = try sample_converter.flush() orelse return;
+    _ = try stage.send(io, output, last);
 }
 
 /// Encodes the frames of `input` into packets sent to `output`, in `stream().time_base`.
@@ -402,6 +511,67 @@ test "unknown sample rate is an error" {
         .codec_options = &.{},
         .global_header = false,
     }));
+}
+
+test "a speech model's 24 kHz mono floats come out as wav and opus, and read back" {
+    const io = testing.io;
+    const speech_format: converter.Sample.Format = .{ .sample_rate = 24_000, .channel_count = 1, .sample_format = .FLT };
+
+    var speech: [24_000]f32 = undefined;
+    for (&speech, 0..) |*value, index| {
+        const time = @as(f32, @floatFromInt(index)) / 24_000.0;
+        value.* = 0.5 * @sin(2.0 * std.math.pi * 440.0 * time);
+    }
+    const samples: Samples = .{ .bytes = std.mem.sliceAsBytes(&speech), .format = speech_format };
+
+    var wav: media.Muxer.Memory = .init(testing.allocator);
+    defer wav.deinit();
+    {
+        var muxer: media.Muxer = try .initMemory(&wav, "wav");
+        defer muxer.deinit();
+        try encodeAll(io, samples, .PCM_S16LE, &.{}, &muxer);
+    }
+
+    var decoded: Io.Writer.Allocating = .init(testing.allocator);
+    defer decoded.deinit();
+    try Decoder.decodeInto(wav.written(), speech_format, &decoded.writer);
+
+    const decoded_speech = std.mem.bytesAsSlice(f32, decoded.written());
+    try testing.expectEqual(speech.len, decoded_speech.len);
+    for (speech, decoded_speech) |value, decoded_value| {
+        // s16 holds a sample to within one step of 1/32768.
+        try testing.expectApproxEqAbs(value, decoded_value, 1.0 / 32768.0);
+    }
+
+    const opus = av.Codec.find_encoder(.OPUS) catch return;
+    if (opus.capabilities & av.Codec.CAP_EXPERIMENTAL != 0) {
+        return;
+    }
+    var ogg: media.Muxer.Memory = .init(testing.allocator);
+    defer ogg.deinit();
+    {
+        var muxer: media.Muxer = try .initMemory(&ogg, "ogg");
+        defer muxer.deinit();
+        try encodeAll(io, samples, .OPUS, &.{}, &muxer);
+    }
+
+    var decoded_opus: Io.Writer.Allocating = .init(testing.allocator);
+    defer decoded_opus.deinit();
+    try Decoder.decodeInto(ogg.written(), speech_format, &decoded_opus.writer);
+    try testing.expect(decoded_opus.written().len >= speech.len * @sizeOf(f32));
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "samples cut midway through an instant are an error" {
+    var container: media.Muxer.Memory = .init(testing.allocator);
+    defer container.deinit();
+    var muxer: media.Muxer = try .initMemory(&container, "wav");
+    defer muxer.deinit();
+
+    const stereo: converter.Sample.Format = .{ .sample_rate = 24_000, .channel_count = 2, .sample_format = .FLT };
+    const one_and_a_half_instants = [_]f32{ 0.1, 0.2, 0.3 };
+    try testing.expectError(error.PartialSample, encodeAll(testing.io, .{ .bytes = std.mem.sliceAsBytes(&one_and_a_half_instants), .format = stereo }, .PCM_S16LE, &.{}, &muxer));
+    try testing.expectEqual(0, stage.live_items.load(.monotonic));
 }
 
 test "raw pcm holds the tone as it is, and reads back once told its layout" {
