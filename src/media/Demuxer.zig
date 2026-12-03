@@ -112,6 +112,18 @@ pub fn maybeDuration(self: *const Demuxer) ?i64 {
     return self.format_context.duration;
 }
 
+/// The first tile grid, which places the tiles of several streams on one picture, as
+/// HEIF stores a photo; null when there is none.
+pub fn maybeTileGrid(self: *const Demuxer) ?*const av.StreamGroup {
+    for (self.format_context.stream_groups[0..self.format_context.nb_stream_groups]) |group| {
+        if (group.type == .TILE_GRID) {
+            return group;
+        }
+    }
+
+    return null;
+}
+
 pub fn bestStream(self: *Demuxer, media_type: av.MediaType) av.Error!usize {
     const stream_index, _ = try self.format_context.find_best_stream(media_type, -1, -1);
     return stream_index;

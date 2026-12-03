@@ -3543,6 +3543,7 @@ pub const PixFmtDescriptor = extern struct {
 pub extern fn av_pix_fmt_desc_get(pix_fmt: PixelFormat) ?*const PixFmtDescriptor;
 pub extern fn av_frame_get_side_data(frame: *const Frame, @"type": FrameSideDataType) ?*FrameSideData;
 pub extern fn av_frame_remove_side_data(frame: *Frame, @"type": FrameSideDataType) void;
+pub extern fn av_frame_new_side_data(frame: *Frame, @"type": FrameSideDataType, size: usize) ?*FrameSideData;
 
 pub const HWDeviceType = enum(c_uint) {
     NONE = 0,
@@ -4130,7 +4131,28 @@ pub const StreamGroup = extern struct {
         TILE_GRID = 3,
     };
 
-    pub const TileGrid = opaque {};
+    /// How to place the tiles of the group's streams on one canvas, as HEIF stores photos.
+    pub const TileGrid = extern struct {
+        av_class: *const Class,
+        nb_tiles: c_uint,
+        coded_width: c_int,
+        coded_height: c_int,
+        offsets: [*]const Offset,
+        background: [4]u8,
+        horizontal_offset: c_int,
+        vertical_offset: c_int,
+        width: c_int,
+        height: c_int,
+        coded_side_data: ?[*]const PacketSideData,
+        nb_coded_side_data: c_int,
+
+        pub const Offset = extern struct {
+            /// Index of the tile's stream in the group's `streams`.
+            idx: c_uint,
+            horizontal: c_int,
+            vertical: c_int,
+        };
+    };
 };
 
 pub const IAMFAudioElement = opaque {};

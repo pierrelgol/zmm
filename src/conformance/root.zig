@@ -62,6 +62,16 @@ pub const Sample = struct {
 
 pub const sample_png = @embedFile("samples/sample.png");
 
+/// testsrc2 at 1200x800 as HEIC from macOS's `sips -s format heic`: six 512x512 HEVC
+/// tiles in a grid cropped to the picture, with Homebrew ffmpeg 9.0.2's composition,
+/// `ffmpeg -i sample_grid.heic -frames:v 1 -f rawvideo` (YUVJ420P).
+pub const sample_grid_heic = @embedFile("samples/sample_grid.heic");
+pub const sample_grid_heic_sha256 = "21f46be44934877097a27e147c2d6751112e6b832af8e1941b3b1615aa4dee29";
+
+/// The same picture written by ImageIO with EXIF orientation 6, which HEIF keeps as a
+/// rotation of the grid: upright, it is 800x1200.
+pub const sample_grid_rotated_heic = @embedFile("samples/sample_grid_rotated.heic");
+
 /// 68 bytes of PNG whose header claims 12000 x 12000 pixels, 432 MB as RGB24.
 pub const claims_huge_png = @embedFile("samples/claims_12000x12000.png");
 pub const sample4_opus = @embedFile("samples/sample4.opus");

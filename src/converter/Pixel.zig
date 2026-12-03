@@ -9,6 +9,7 @@ const testing = std.testing;
 
 const stage = media.stage;
 const converter_testing = @import("testing.zig");
+const planes = @import("planes.zig");
 
 const Pixel = @This();
 
@@ -168,8 +169,8 @@ fn turnUpright(stored: *const av.Frame, orientation: media.Orientation) av.Error
     turned.height = @intCast(turned_height);
     try turned.get_buffer(0);
 
-    for (0..planeCount(descriptor)) |plane_index| {
-        const plane_width, const plane_height = planeSize(descriptor, plane_index, stored);
+    for (0..planes.planeCount(descriptor)) |plane_index| {
+        const plane_width, const plane_height = planes.planeSize(descriptor, plane_index, stored);
         turnPlane(.{
             .source = stored.data[plane_index],
             .source_stride = @intCast(stored.linesize[plane_index]),
@@ -177,46 +178,14 @@ fn turnUpright(stored: *const av.Frame, orientation: media.Orientation) av.Error
             .destination_stride = @intCast(turned.linesize[plane_index]),
             .width = plane_width,
             .height = plane_height,
-            .bytes_per_pixel = bytesPerPixel(descriptor, plane_index),
+            .bytes_per_pixel = planes.bytesPerPixel(descriptor, plane_index),
         }, orientation);
     }
 
     return turned;
 }
 
-fn planeCount(descriptor: *const av.PixFmtDescriptor) usize {
-    var count: usize = 0;
-    for (descriptor.comp[0..descriptor.nb_components]) |component| {
-        count = @max(count, @as(usize, @intCast(component.plane)) + 1);
-    }
-    return count;
-}
-
 /// Chroma planes are 1 and 2; luma and alpha keep the picture's size.
-fn planeSize(descriptor: *const av.PixFmtDescriptor, plane_index: usize, frame: *const av.Frame) struct { usize, usize } {
-    const width: usize = @intCast(frame.width);
-    const height: usize = @intCast(frame.height);
-    if (plane_index != 1 and plane_index != 2) {
-        return .{ width, height };
-    }
-
-    return .{
-        std.math.divCeil(usize, width, @as(usize, 1) << @intCast(descriptor.log2_chroma_w)) catch unreachable,
-        std.math.divCeil(usize, height, @as(usize, 1) << @intCast(descriptor.log2_chroma_h)) catch unreachable,
-    };
-}
-
-fn bytesPerPixel(descriptor: *const av.PixFmtDescriptor, plane_index: usize) usize {
-    var step: usize = 0;
-    for (descriptor.comp[0..descriptor.nb_components]) |component| {
-        if (component.plane == plane_index) {
-            step = @max(step, @as(usize, @intCast(component.step)));
-        }
-    }
-    std.debug.assert(step > 0);
-    return step;
-}
-
 const Plane = struct {
     source: [*]const u8,
     source_stride: usize,
