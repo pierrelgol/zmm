@@ -169,11 +169,11 @@ pub fn expectToneRoundTrip(format: ToneFormat) !void {
 
 const tone_frame_size = 1000;
 const tone_frame_count = 48;
-const tone_sample_count = tone_frame_size * tone_frame_count;
+pub const tone_sample_count = tone_frame_size * tone_frame_count;
 /// The tone is a sine at half volume.
 const tone_rms = 0.5 / std.math.sqrt2;
 
-fn encodeTone(codec_id: av.Codec.ID, sample_format: av.SampleFormat, format_name: [*:0]const u8, container: *media.Muxer.Memory) !void {
+pub fn encodeTone(codec_id: av.Codec.ID, sample_format: av.SampleFormat, format_name: [*:0]const u8, container: *media.Muxer.Memory) !void {
     const io = testing.io;
 
     var muxer: media.Muxer = try .initMemory(container, format_name);
@@ -206,7 +206,11 @@ fn encodeTone(codec_id: av.Codec.ID, sample_format: av.SampleFormat, format_name
     try mux_result;
 }
 
-fn expectTone(sample_format: av.SampleFormat, decoded: []const u8) !void {
+/// Checks `decoded` holds exactly the tone, interleaved.
+pub fn expectTone(sample_format: av.SampleFormat, decoded: []const u8) !void {
+    const sample_size: usize = @intCast(sample_format.get_bytes_per_sample());
+    try testing.expectEqual(tone_sample_count * channel_count * sample_size, decoded.len);
+
     for (0..tone_sample_count) |sample_index| {
         for (0..channel_count) |channel_index| {
             const position = sample_index * channel_count + channel_index;

@@ -90,8 +90,9 @@ single_version_override(
     ],
 )
 
-# LAME shifts negative values left, which is undefined; Zig compiles C with
-# -fsanitize=undefined in safe modes, where that traps. Consumers must carry it too.
+# LAME shifts negative values left, which is undefined behaviour: it traps where C is
+# built with -fsanitize=undefined, as zig build does in safe modes. Root-module only:
+# a consumer without the override still builds and runs, with that undefined behaviour.
 single_version_override(
     module_name = "lame",
     patch_strip = 1,

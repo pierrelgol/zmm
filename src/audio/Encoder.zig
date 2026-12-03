@@ -404,6 +404,36 @@ test "unknown sample rate is an error" {
     }));
 }
 
+test "raw pcm holds the tone as it is, and reads back once told its layout" {
+    const formats = [_]struct { codec_id: av.Codec.ID, sample_format: av.SampleFormat, format_name: [*:0]const u8 }{
+        .{ .codec_id = .PCM_S16LE, .sample_format = .S16, .format_name = "s16le" },
+        .{ .codec_id = .PCM_F32LE, .sample_format = .FLT, .format_name = "f32le" },
+    };
+
+    for (formats) |format| {
+        var container: media.Muxer.Memory = .init(testing.allocator);
+        defer container.deinit();
+
+        try audio_testing.encodeTone(format.codec_id, format.sample_format, format.format_name, &container);
+        try audio_testing.expectTone(format.sample_format, container.written());
+
+        var memory: media.Demuxer.Memory = .init(container.written());
+        var demuxer: media.Demuxer = try .initMemory(&memory, .{
+            .maybe_format_name = format.format_name,
+            .format_options = &.{
+                .{ .key = "sample_rate", .value = "48000" },
+                .{ .key = "ch_layout", .value = "stereo" },
+            },
+        });
+        defer demuxer.deinit();
+
+        const identity = demuxer.stream(try demuxer.bestStream(.AUDIO));
+        try testing.expectEqual(format.codec_id, identity.codec_id);
+        try testing.expectEqual(audio_testing.sample_rate, identity.sample_rate);
+        try testing.expectEqual(audio_testing.channel_count, identity.channel_count);
+    }
+}
+
 test "a second of tone survives every format speech APIs return" {
     // MP3 is in //src/audio:mp3_test, outside the zig build, whose LAME traps on undefined shifts.
     const formats = [_]audio_testing.ToneFormat{

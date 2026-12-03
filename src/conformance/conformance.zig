@@ -46,12 +46,14 @@ test "av1 decodes through dav1d to the frames ffmpeg produces" {
         return error.SkipZigTest;
     }
 
-    var hash_buffer: [64 * 1024]u8 = undefined;
-    var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
-    try decodeInto(conformance.sample_av1, &hashing.writer);
+    for (conformance.av1_samples) |sample| {
+        var hash_buffer: [64 * 1024]u8 = undefined;
+        var hashing: Io.Writer.Hashing(std.crypto.hash.sha2.Sha256) = .init(&hash_buffer);
+        try decodeInto(sample, &hashing.writer);
 
-    const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
-    try testing.expectEqualStrings(conformance.sample_av1.decoded_sha256, &digest);
+        const digest = std.fmt.bytesToHex(hashing.hasher.finalResult(), .lower);
+        try testing.expectEqualStrings(sample.decoded_sha256, &digest);
+    }
 }
 
 test "opus decodes within a float step of ffmpeg on every architecture" {
