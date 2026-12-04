@@ -54,7 +54,8 @@ Uploads are bytes in memory; each call below reads them in place.
   pick a target from, and `converter.Pixel.initUpright(target)` scales and turns it,
   with `setFilter` choosing the processor's resampling (bilinear, bicubic, ...).
 - Audio: `audio.Decoder.decodeInto(bytes, .{ .sample_rate = 16_000, .channel_count = 1,
-  .sample_format = .FLT }, writer)` writes the samples where the caller wants them.
+  .sample_format = .FLT }, writer)` writes the samples where the caller wants them;
+  nothing caps their length, so give it a bounded writer such as `Io.Writer.fixed`.
 - Video: `Demuxer` → `video.Decoder` → `video.Sampler` → `converter.Pixel`, with
   `Sampler.spreadInterval(rate, duration, cap)`, with the duration from
   `demuxer.maybeDuration()`, to spread the frames over the whole clip. `video.Decoder.initOnDevice(options, &device, .device)` on a

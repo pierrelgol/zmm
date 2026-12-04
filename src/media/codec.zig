@@ -145,14 +145,14 @@ pub fn supportedFormat(comptime Format: type, supported: []const Format, wanted:
     return wanted;
 }
 
-/// The whole of a decoder stage: decodes the packets of `input` into frames sent to
-/// `output`, stamped in `time_base`. Returns early when the next stage stops.
 /// What reopens a decoder on the CPU when its device turns out not to decode the stream.
 pub const CpuFallback = struct {
     stream: Stream,
     threading: Threading,
 };
 
+/// The whole of a decoder stage: decodes the packets of `input` into frames sent to
+/// `output`, stamped in `time_base`. Returns early when the next stage stops.
 pub fn decode(io: Io, codec_context: **av.Codec.Context, maybe_cpu_fallback: ?CpuFallback, time_base: av.Rational, frame_location: FrameLocation, input: *PacketQueue, output: *FrameQueue) DecodeError!void {
     defer output.close(io);
     defer closeInput(io, input);
@@ -307,14 +307,14 @@ fn sendFrame(codec_context: *av.Codec.Context, maybe_frame: ?*av.Frame) (av.Erro
     try codec_context.send_frame(maybe_frame);
 }
 
-/// Sends every packet the encoder has ready, stamped in its time base. Returns false
-/// when the next stage has stopped.
 fn matchesEncoder(codec_context: *const av.Codec.Context, frame: *const av.Frame) bool {
     return frame.format.pixel == codec_context.pix_fmt and
         frame.width == codec_context.width and
         frame.height == codec_context.height;
 }
 
+/// Sends every packet the encoder has ready, stamped in its time base. Returns false
+/// when the next stage has stopped.
 pub fn sendEncodedPackets(io: Io, codec_context: *av.Codec.Context, output: *PacketQueue) Error!bool {
     while (true) {
         const packet = try allocPacket();

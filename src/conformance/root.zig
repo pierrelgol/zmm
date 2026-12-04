@@ -28,6 +28,14 @@ pub const index_at_end_width = 320;
 pub const index_at_end_height = 240;
 pub const index_at_end_frame_count = 30;
 
+/// 10 s of 320x240 testsrc2 at 10 fps in MPEG-4 Part 2 with 1 s of AAC, so the audio
+/// ends long before the video, from Homebrew ffmpeg 9.0.2:
+/// `ffmpeg -f lavfi -i testsrc2=s=320x240:r=10:d=10 -f lavfi -i sine=r=16000:d=1 -map 0 -map 1
+/// -c:v mpeg4 -q:v 31 -c:a aac -b:a 24k -ac 1`, in Matroska.
+pub const audio_ends_early_mkv = @embedFile("samples/sample_audio_ends_early.mkv");
+pub const audio_ends_early_frame_count = 100;
+pub const audio_ends_early_audio_packet_count = 17;
+
 /// 10 frames of 320x240 testsrc2 at 10 fps as packed YUV420P, from Homebrew ffmpeg 9.0.2:
 /// `ffmpeg -f lavfi -i testsrc2=size=320x240:rate=10 -frames:v 10 -pix_fmt yuv420p -f rawvideo`.
 /// The encoding tests use it because hardware encoders such as NVENC refuse 64x48 frames.

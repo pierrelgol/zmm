@@ -68,6 +68,9 @@ fn open(userdata: *anyopaque, read: custom_io.ReadCallback, maybe_seek: ?custom_
 
     var format_options = try Option.dictionary(options.format_options);
     defer format_options.free();
+    // An input names other files only through demuxers such as concat or HLS, which an
+    // upload must not reach: no protocol is allowed for those nested opens.
+    try format_options.set("protocol_whitelist", "none", .{});
 
     const format_context = try av.FormatContext.open_input("", maybe_format, &format_options, io_context);
     errdefer format_context.close_input();
@@ -101,7 +104,6 @@ pub fn stream(self: *const Demuxer, stream_index: usize) Stream {
     return .init(self.format_context.streams[stream_index]);
 }
 
-/// Index of the stream of `media_type` a player would pick.
 /// How long the container says it lasts, in microseconds; null when it does not say,
 /// as for a stream without an index.
 pub fn maybeDuration(self: *const Demuxer) ?i64 {
@@ -124,6 +126,7 @@ pub fn maybeTileGrid(self: *const Demuxer) ?*const av.StreamGroup {
     return null;
 }
 
+/// Index of the stream of `media_type` a player would pick.
 pub fn bestStream(self: *Demuxer, media_type: av.MediaType) av.Error!usize {
     const stream_index, _ = try self.format_context.find_best_stream(media_type, -1, -1);
     return stream_index;
@@ -290,18 +293,14 @@ fn seekFile(userdata: ?*anyopaque, offset: i64, whence: av.SEEK) callconv(.c) i6
 }
 
 fn seekPosition(file_reader: *Io.File.Reader, offset: i64, whence: av.SEEK) !u64 {
-    if (whence.SIZE) {
-        return file_reader.getSize();
+    const size = try file_reader.getSize();
+    const position = custom_io.seekPosition(@intCast(file_reader.logicalPos()), @intCast(size), offset, whence) orelse {
+        return error.Unseekable;
+    };
+    if (!whence.SIZE) {
+        try file_reader.seekTo(position);
     }
 
-    const base: i64 = switch (whence.mode) {
-        .SET => 0,
-        .CUR => @intCast(file_reader.logicalPos()),
-        .END => @intCast(try file_reader.getSize()),
-    };
-    const position: u64 = @intCast(base + offset);
-
-    try file_reader.seekTo(position);
     return position;
 }
 
@@ -369,6 +368,16 @@ test "sends every video packet with its timestamps and keyframe flags" {
     try testing.expect(keyframe_count > 1);
     try testing.expect(byte_count > 9_000_000);
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "an input that names another file cannot open it" {
+    // The concat demuxer resolves this path against the working directory, where the zig build's tests run.
+    var input: Io.Reader = .fixed("ffconcat version 1.0\nfile src/conformance/samples/sample.wav\n");
+    if (Demuxer.init(&input, .autodetect)) |opened| {
+        var demuxer = opened;
+        demuxer.deinit();
+        return error.TestExpectedError;
+    } else |_| {}
 }
 
 test "an mp4 with its index at the end gives every packet from memory, not from a stream" {

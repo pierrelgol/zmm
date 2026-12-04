@@ -46,6 +46,9 @@ pub const DecodeIntoError = InitError || converter.Sample.ConvertError || Io.Wri
 /// Decodes the best audio stream of a file in memory, such as an upload, to `target`
 /// (16 kHz mono f32 for Whisper-style encoders, say) and writes the samples to `output`
 /// interleaved, so the caller decides where they land. Runs on the calling thread.
+/// Nothing caps the length: a few MB of compressed silence decode to hundreds of MB, so
+/// for uploads pass a bounded writer, such as `Io.Writer.fixed` sized for the longest
+/// clip to accept, which fails with `error.WriteFailed` past it.
 pub fn decodeInto(bytes: []const u8, target: converter.Sample.Format, output: *Io.Writer) DecodeIntoError!void {
     var memory: Demuxer.Memory = .init(bytes);
     var demuxer: Demuxer = try .initMemory(&memory, .autodetect);

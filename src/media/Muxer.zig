@@ -22,7 +22,7 @@ packet_counts: [max_streams]usize,
 
 pub const max_streams = 16;
 
-pub const Error = av.Error || Io.Cancelable || error{WriteFailed};
+pub const Error = av.Error || Io.Cancelable || Io.ConcurrentError || error{WriteFailed};
 
 /// Writes a container named `format_name`, such as "matroska", "mpegts" or "mp4",
 /// to `output`, which must outlive the muxer. The output is not seekable, so "mp4"
@@ -136,31 +136,36 @@ pub fn writeHeader(self: *Muxer, format_options: []const Option) av.Error!void {
 }
 
 /// Writes the packets of `inputs[stream_index]` until every input has finished,
-/// then the trailer, and flushes the output.
+/// then the trailer, and flushes the output. Packets are taken as they arrive, from
+/// whichever input has one, and ffmpeg's interleaving puts them in time order.
 pub fn run(self: *Muxer, io: Io, inputs: []const *stage.PacketQueue) Error!void {
-    defer for (inputs) |input| {
-        stage.closeInput(io, input);
-    };
-
     std.debug.assert(self.header_written);
     std.debug.assert(inputs.len == self.streamCount());
 
-    var last_timestamps: [max_streams]?Timestamp = @splat(null);
-    var finished: [max_streams]bool = @splat(false);
+    // Waiting on one input while a producer is blocked on another would deadlock,
+    // as when the audio of a clip ends long before its video; one queue fed by all
+    // of them never waits on a particular input.
+    var merged_buffer: [merged_capacity]*av.Packet = undefined;
+    var merged: stage.PacketQueue = .init(&merged_buffer);
+    var open_input_count: std.atomic.Value(usize) = .init(inputs.len);
 
-    // Reading the input that is furthest behind keeps every queue moving, so a
-    // producer never waits on a full queue that this loop is not reading.
-    while (laggingInput(last_timestamps[0..inputs.len], finished[0..inputs.len])) |input_index| {
-        const packet = try stage.receive(*av.Packet, io, inputs[input_index]) orelse {
-            finished[input_index] = true;
-            continue;
+    var forwarding: Io.Group = .init;
+    defer forwarding.cancel(io);
+    defer stage.closeInput(io, &merged);
+
+    for (inputs, 0..) |input, stream_index| {
+        forwarding.concurrent(io, forward, .{ io, input, stream_index, &merged, &open_input_count }) catch |err| {
+            for (inputs[stream_index..]) |unforwarded_input| {
+                stage.closeInput(io, unforwarded_input);
+            }
+            return err;
         };
+    }
+
+    while (try stage.receive(*av.Packet, io, &merged)) |packet| {
         defer stage.free(packet);
 
-        if (packet.dts != av.NOPTS_VALUE) {
-            last_timestamps[input_index] = .{ .value = packet.dts, .time_base = packet.time_base };
-        }
-        self.writePacket(packet, input_index) catch |err| {
+        self.writePacket(packet) catch |err| {
             return self.outputOr(err);
         };
     }
@@ -179,6 +184,26 @@ pub fn run(self: *Muxer, io: Io, inputs: []const *stage.PacketQueue) Error!void 
     }
 }
 
+const merged_capacity = 16;
+
+/// Moves the packets of `input` to `merged`, tagged with `stream_index`; the last
+/// input to finish closes `merged`.
+fn forward(io: Io, input: *stage.PacketQueue, stream_index: usize, merged: *stage.PacketQueue, open_input_count: *std.atomic.Value(usize)) Io.Cancelable!void {
+    defer {
+        if (open_input_count.fetchSub(1, .acq_rel) == 1) {
+            merged.close(io);
+        }
+    }
+    defer stage.closeInput(io, input);
+
+    while (try stage.receive(*av.Packet, io, input)) |packet| {
+        packet.stream_index = @intCast(stream_index);
+        if (!try stage.send(io, merged, packet)) {
+            return;
+        }
+    }
+}
+
 /// ffmpeg reports a failing `output` as a generic error; name it.
 fn outputOr(self: *const Muxer, err: av.Error) Error {
     if (self.io_context.@"error" < 0) {
@@ -188,41 +213,13 @@ fn outputOr(self: *const Muxer, err: av.Error) Error {
     return err;
 }
 
-const Timestamp = struct {
-    value: i64,
-    time_base: av.Rational,
-};
-
-fn laggingInput(last_timestamps: []const ?Timestamp, finished: []const bool) ?usize {
-    var maybe_lagging_index: ?usize = null;
-
-    for (last_timestamps, finished, 0..) |maybe_timestamp, is_finished, index| {
-        if (is_finished) {
-            continue;
-        }
-
-        const timestamp = maybe_timestamp orelse return index;
-        const lagging_index = maybe_lagging_index orelse {
-            maybe_lagging_index = index;
-            continue;
-        };
-
-        const lagging = last_timestamps[lagging_index] orelse unreachable;
-        if (av.Rational.compare_ts(timestamp.value, timestamp.time_base, lagging.value, lagging.time_base) == .lt) {
-            maybe_lagging_index = index;
-        }
-    }
-
-    return maybe_lagging_index;
-}
-
-fn writePacket(self: *Muxer, packet: *av.Packet, stream_index: usize) av.Error!void {
+fn writePacket(self: *Muxer, packet: *av.Packet) av.Error!void {
+    const stream_index: usize = @intCast(packet.stream_index);
     // write_header may have replaced the time base addStream asked for.
     const stream_time_base = self.format_context.streams[stream_index].time_base;
 
     packet.rescale_ts(packet.time_base, stream_time_base);
     packet.time_base = stream_time_base;
-    packet.stream_index = @intCast(stream_index);
     packet.pos = -1;
 
     try self.format_context.interleaved_write_frame(packet);

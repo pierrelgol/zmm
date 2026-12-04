@@ -11,7 +11,7 @@ pub fn main(init: std.process.Init) !void {
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 3) {
-        log.debug("usage: {s} <input> <output.mp4>", .{args[0]});
+        log.err("usage: {s} <input> <output.mp4>", .{args[0]});
         return error.InvalidArguments;
     }
 
@@ -30,10 +30,10 @@ pub fn main(init: std.process.Init) !void {
     var demuxer: zmm.media.Demuxer = try .initFile(&input, .autodetect);
     defer demuxer.deinit();
 
-    log.debug("{s}: {s}\n", .{ args[1], demuxer.formatName() });
+    log.info("{s}: {s}", .{ args[1], demuxer.formatName() });
     for (0..demuxer.streamCount()) |stream_index| {
         const stream = demuxer.stream(stream_index);
-        log.debug("  stream {d}: {t} {t} {d}x{d} {t} {d}/{d} fps {d} bit/s", .{
+        log.info("  stream {d}: {t} {t} {d}x{d} {t} {d}/{d} fps {d} bit/s", .{
             stream_index,
             stream.media_type,
             stream.codec_id,
@@ -61,5 +61,5 @@ pub fn main(init: std.process.Init) !void {
 
     const frame_count = try transcoder.run(io);
 
-    log.debug("{s}: {d} frames re-encoded to H.264, audio copied", .{ args[2], frame_count });
+    log.info("{s}: {d} frames re-encoded to H.264, audio copied", .{ args[2], frame_count });
 }

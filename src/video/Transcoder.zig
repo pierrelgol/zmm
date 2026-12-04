@@ -126,8 +126,7 @@ pub fn run(self: *Transcoder, io: Io) Error!usize {
     var converted_frames: stage.FrameQueue = .init(&converted_frame_buffer);
     var encoded_packet_buffer: [16]*av.Packet = undefined;
     var encoded_packets: stage.PacketQueue = .init(&encoded_packet_buffer);
-    // Holds the audio the demuxer reads ahead while the matching video is still in the decoder and encoder.
-    var audio_packet_buffer: [512]*av.Packet = undefined;
+    var audio_packet_buffer: [16]*av.Packet = undefined;
     var audio_packets: stage.PacketQueue = .init(&audio_packet_buffer);
 
     demuxer_outputs[self.video_index] = &video_packets;
@@ -215,6 +214,37 @@ test "an output that fails stops the pipeline without leaking or hanging" {
 
     try testing.expectError(error.WriteFailed, transcoder.run(testing.io));
     try testing.expectEqual(0, stage.live_items.load(.monotonic));
+}
+
+test "audio that ends long before the video is copied whole, without hanging" {
+    try video_testing.requireH264Encoder();
+
+    const transcoded = try video_testing.transcode(conformance.audio_ends_early_mkv, .autodetect, .{
+        .codec_id = .H264,
+        .bit_rate = 500_000,
+        .codec_options = &.{},
+        .keyframe_interval = 0,
+        .threading = .default,
+        .format_name = "matroska",
+        .format_options = &.{},
+        .copy_audio = true,
+    });
+    defer testing.allocator.free(transcoded);
+
+    const timings = try media.testing.packetTimings(transcoded);
+    defer testing.allocator.free(timings);
+
+    var video_packet_count: usize = 0;
+    var audio_packet_count: usize = 0;
+    for (timings) |timing| {
+        switch (timing.media_type) {
+            .VIDEO => video_packet_count += 1,
+            .AUDIO => audio_packet_count += 1,
+            else => {},
+        }
+    }
+    try testing.expectEqual(conformance.audio_ends_early_frame_count, video_packet_count);
+    try testing.expectEqual(conformance.audio_ends_early_audio_packet_count, audio_packet_count);
 }
 
 test "frames in another pixel format are converted for the encoder" {
